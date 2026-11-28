@@ -270,3 +270,71 @@ mod tests {
         println!("Wrote /tmp/readability-expected.html and /tmp/readability-actual.html");
     }
 }
+
+#[cfg(test)]
+mod heading_hierarchy {
+    use readable_rs::*;
+
+    const PAGE: &str = r#"<html><head><title>The page</title></head><body><article>
+        <p>An opening paragraph, long enough for this page to be read as an article with some content in it.</p>
+        <h1>1. A section</h1>
+        <p>A paragraph of the section, long enough for the page to be read as an article with content.</p>
+        <h2>1.1 A sub-section</h2>
+        <p>A paragraph of the sub-section, long enough for the page to be read as an article with content.</p>
+        <h3>A detail</h3>
+        <p>A paragraph of the detail, long enough for the page to be read as an article with some content.</p>
+        <h1>2. Another section</h1>
+        <p>A paragraph of the other section, long enough for the page to be read as an article with content.</p>
+    </article></body></html>"#;
+
+    fn headings(options: ExtractOptions) -> Vec<(String, String)> {
+        let content = extract(PAGE, "http://fakehost/page.html", options).content.unwrap();
+        content
+            .select("h1, h2, h3, h4, h5, h6")
+            .unwrap()
+            .map(|heading| {
+                (
+                    heading.name.local.to_string(),
+                    heading.as_node().text_contents().trim().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn named(headings: &[(&str, &str)]) -> Vec<(String, String)> {
+        headings
+            .iter()
+            .map(|(tag, text)| (tag.to_string(), text.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn the_reference_behaviour_puts_a_section_on_the_level_of_its_sub_sections() {
+        assert_eq!(
+            headings(ExtractOptions::default()),
+            named(&[
+                ("h2", "1. A section"),
+                ("h2", "1.1 A sub-section"),
+                ("h3", "A detail"),
+                ("h2", "2. Another section"),
+            ])
+        );
+    }
+
+    #[test]
+    fn keeping_the_hierarchy_moves_the_sub_sections_down_with_their_section() {
+        let options = ExtractOptions {
+            keep_heading_hierarchy: true,
+            ..ExtractOptions::default()
+        };
+        assert_eq!(
+            headings(options),
+            named(&[
+                ("h2", "1. A section"),
+                ("h3", "1.1 A sub-section"),
+                ("h4", "A detail"),
+                ("h2", "2. Another section"),
+            ])
+        );
+    }
+}

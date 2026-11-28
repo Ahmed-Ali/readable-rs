@@ -101,6 +101,12 @@ pub struct ExtractOptions {
     /// the "clean conditionally" pass.  Positive values make the filter
     /// more lenient (tolerate higher link density).
     pub link_density_modifier: f64,
+    /// The title is the page's one `<h1>`, so every `<h1>` in the content is
+    /// turned into an `<h2>`. When `false` (the reference behaviour) that is
+    /// all: a section written as `<h1>` lands on the level of its `<h2>`
+    /// sub-sections. When `true`, the headings below move down with it
+    /// (`<h2>` to `<h3>` and so on), so the content keeps its outline.
+    pub keep_heading_hierarchy: bool,
 }
 
 impl Default for ExtractOptions {
@@ -118,6 +124,7 @@ impl Default for ExtractOptions {
             n_top_candidates: 5,
             char_threshold: 500,
             link_density_modifier: 0.0,
+            keep_heading_hierarchy: false,
         }
     }
 }

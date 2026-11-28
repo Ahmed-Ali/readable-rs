@@ -145,6 +145,15 @@ impl<'a> ContentParser<'a> {
                 matches_ad_or_loading(inner.as_str())
             });
         }
+        // The title is the page's one <h1>, so an <h1> in the content moves
+        // down a level. When asked to keep the outline, the headings under
+        // it move down with it, deepest first, so a section and its
+        // sub-sections stay a level apart.
+        if self.options.keep_heading_hierarchy && article_content.select_first("h1").is_ok() {
+            for (from, to) in [("h5", "h6"), ("h4", "h5"), ("h3", "h4"), ("h2", "h3")] {
+                rename_tags_with_selector(article_content, from, to);
+            }
+        }
         rename_tags_with_selector(article_content, "h1", "h2");
 
         // Remove extra paragraphs
