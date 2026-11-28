@@ -852,13 +852,15 @@ pub fn normalize_text_nodes(root: &NodeRef) {
     let nodes: Vec<_> = root.descendants().collect();
     for n in nodes {
         if let Some(text) = n.as_text() {
-            if let Some(parent) = n.parent() {
-                if let Some(tag) = parent.element_name() {
-                    let tag = tag.to_lowercase();
-                    if skip_tags.contains(&tag.as_str()) {
-                        continue;
-                    }
-                }
+            // Whitespace is content anywhere inside these, not only directly
+            // under them: a highlighter wraps the lines of a <pre> in spans
+            let inside_skipped_tag = n.ancestors().any(|ancestor| {
+                ancestor
+                    .element_name()
+                    .is_some_and(|tag| skip_tags.contains(&tag.to_lowercase().as_str()))
+            });
+            if inside_skipped_tag {
+                continue;
             }
             let current = text.borrow().to_string();
             if let Some(next) = n.next_sibling() {
@@ -1241,7 +1243,16 @@ pub fn strip_unlikely_and_get_next(node: &NodeRef, matching_str: &str) -> Option
             return remove_and_get_next(node);
         }
     }
-    if UNLIKELY_CANDIDATES_REGEX.is_match(matching_str)
+    // A heading is never a container of page chrome, whatever its class says:
+    // sites name their in-article headings "header-anchor" and the like.
+    // Headings that do belong to chrome go with the block they sit in, and
+    // `clean_headers` still drops one whose own class weighs against it.
+    let is_heading = matches!(
+        node.element_name(),
+        Some("h1") | Some("h2") | Some("h3") | Some("h4") | Some("h5") | Some("h6")
+    );
+    if !is_heading
+        && UNLIKELY_CANDIDATES_REGEX.is_match(matching_str)
         && !MAYBE_A_CANDIDATE.is_match(matching_str)
         && !has_ancestor_tag(node, "table", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH)
         && !has_ancestor_tag(node, "code", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH)
@@ -1486,6 +1497,42 @@ pub(crate) fn count_elements(doc: &NodeRef, tag_name: &str) -> usize {
 mod tests {
     use crate::parser::parse_html;
     use crate::utils::*;
+
+    #[test]
+    fn test_normalize_text_nodes_keeps_whitespace_nested_in_pre() {
+        // A highlighter wraps the lines of a code block in spans; their line
+        // breaks are as much code as the ones directly under <pre>
+        let doc = crate::parser::parse_html(concat!(
+            "<div><p>some   <b>prose</b>\n text</p>",
+            "<pre><code><span class=\"boring\">fn main() {\n</span>    let a = 1;\n",
+            "<span class=\"boring\">\n</span><span class=\"boring\">}\n</span></code></pre></div>",
+        ));
+        normalize_text_nodes(&doc);
+        let pre = doc.select_first("pre").unwrap();
+        assert_eq!(
+            pre.as_node().text_contents(),
+            "fn main() {\n    let a = 1;\n\n}\n"
+        );
+        let p = doc.select_first("p").unwrap();
+        assert_eq!(p.as_node().text_contents(), "some prose text");
+    }
+
+    #[test]
+    fn test_strip_unlikely_keeps_headings() {
+        // "header" marks page chrome on a container, but sites also put it on
+        // the headings inside an article (Substack: "header-anchor-post")
+        let doc = crate::parser::parse_html(concat!(
+            "<div><h2 class=\"header-anchor-post\">1. A section</h2>",
+            "<div class=\"header-anchor-post\">chrome</div></div>",
+        ));
+        let heading = doc.select_first("h2").unwrap();
+        assert!(strip_unlikely_and_get_next(heading.as_node(), "header-anchor-post ").is_none());
+        assert!(heading.as_node().parent().is_some());
+
+        let chrome = doc.select_first("div.header-anchor-post").unwrap();
+        strip_unlikely_and_get_next(chrome.as_node(), "header-anchor-post ");
+        assert!(chrome.as_node().parent().is_none());
+    }
 
     // --- 4c: B64_DATA_URL and SRCSET_URL regex correctness ---
 
