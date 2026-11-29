@@ -39,6 +39,9 @@ pub struct Product {
     pub excerpt: String,
     /// An ISO-8601 publish timestamp from page metadata.
     pub published_time: String,
+    /// The language the page declares on `<html lang>`, as "en" or "pt-BR".
+    /// Empty string if it declares none.
+    pub lang: String,
     /// The per-node score store produced during scoring.  Useful for
     /// introspection / debugging; not needed for normal consumers.
     pub score_store: NodeScoreStore,

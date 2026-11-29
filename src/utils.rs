@@ -880,6 +880,15 @@ pub fn normalize_text_nodes(root: &NodeRef) {
                 let next = n.next_sibling();
                 match (prev.clone(), next.clone()) {
                     (Some(prev_node), Some(next_node)) => {
+                        // Between two inline elements the space is all that
+                        // keeps their words apart: "<b>Score</b> <i>15</i>"
+                        if prev_node.as_text().is_none()
+                            && next_node.as_text().is_none()
+                            && is_phrasing_content(&prev_node)
+                            && is_phrasing_content(&next_node)
+                        {
+                            n.insert_before(NodeRef::new_text(" "));
+                        }
                         if let Some(prev_text) = prev_node.as_text() {
                             let mut prev_val = prev_text.borrow().to_string();
                             if let Some(last) = prev_val.chars().last() {

@@ -107,9 +107,11 @@ mod extractor_utils {
             if script.attr_value("type").as_deref() != Some("application/ld+json") {
                 continue;
             }
+            // Sites write line breaks and tabs straight into JSON-LD strings,
+            // which strict JSON forbids; as spaces they read the same
             let content = crate::utils::CDATA_STRIP
                 .replace_all(script.text_contents().as_str(), "")
-                .to_string();
+                .replace(|c: char| c.is_control(), " ");
             let parsed: Value = match serde_json::from_str(content.as_str()) {
                 Ok(v) => v,
                 Err(e) => {
@@ -569,6 +571,11 @@ impl Extractor<'_> {
         let mut score_store = NodeScoreStore::default();
         unwrap_noscript_images(&document);
         let metadata = get_metadata(&document, logger);
+        let lang = document
+            .select_first("html")
+            .ok()
+            .and_then(|html| html.attributes.borrow().get("lang").map(|lang| lang.trim().to_string()))
+            .unwrap_or_default();
         let article_title = if !metadata.title.trim().is_empty() {
             metadata.title.clone()
         } else {
@@ -621,6 +628,7 @@ impl Extractor<'_> {
                     sitename: metadata.sitename,
                     excerpt,
                     published_time: metadata.published_time,
+                    lang,
                     score_store,
                 };
             }
@@ -632,6 +640,7 @@ impl Extractor<'_> {
                 sitename: metadata.sitename,
                 excerpt: metadata.excerpt,
                 published_time: metadata.published_time,
+                lang,
                 score_store,
             };
         }
@@ -657,6 +666,7 @@ impl Extractor<'_> {
             sitename: metadata.sitename,
             excerpt,
             published_time: metadata.published_time,
+            lang,
             score_store,
         };
 

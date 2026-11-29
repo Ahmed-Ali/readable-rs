@@ -338,3 +338,46 @@ mod heading_hierarchy {
         );
     }
 }
+
+#[cfg(test)]
+mod page_details {
+    use readable_rs::*;
+
+    const PROSE: &str = "This paragraph is long enough, with commas, for the page to be read as an article, which is what it is.";
+
+    fn page(head: &str, html_attributes: &str, extra: &str) -> String {
+        format!(
+            "<html {}><head><title>The Article</title>{}</head><body><article><h1>The Article</h1><p>{}</p><p>{}</p>{}<p>{}</p></article></body></html>",
+            html_attributes, head, PROSE, PROSE, extra, PROSE
+        )
+    }
+
+    #[test]
+    fn words_in_neighbouring_inline_elements_stay_apart() {
+        let html = page("", "", "<p><span>General</span> <span>15.3</span> <em>Coding</em> <b>17.9</b></p>");
+        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        let text = product.content.unwrap().text_contents();
+        assert!(text.contains("General 15.3 Coding 17.9"), "{}", text);
+    }
+
+    #[test]
+    fn json_ld_with_line_breaks_in_its_strings_is_read() {
+        let json_ld = "<script type=\"application/ld+json\">{\"@context\": \"http://schema.org\", \"@type\": \"Article\",
+            \"headline\": \"The Article\", \"datePublished\": \"2019-09-02T12:59:44Z\",
+            \"author\": {\"@type\": \"Person\", \"name\": \"Rui Peres\"},
+            \"description\": \"A description that goes on
+to the next line\"}</script>";
+        let html = page(json_ld, "", "<div class=\"author\">By Rui Peres · Sep 2 2019 · Article (30 mins)</div>");
+        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        assert_eq!(product.by_line, "Rui Peres");
+        assert_eq!(product.published_time, "2019-09-02T12:59:44Z");
+        assert_eq!(product.excerpt, "A description that goes on to the next line");
+    }
+
+    #[test]
+    fn the_language_the_page_declares_is_reported() {
+        let html = page("", "lang=\"pt-BR\"", "");
+        assert_eq!(extract(&html, "http://fakehost/page.html", ExtractOptions::default()).lang, "pt-BR");
+        assert_eq!(extract(&page("", "", ""), "http://fakehost/page.html", ExtractOptions::default()).lang, "");
+    }
+}
