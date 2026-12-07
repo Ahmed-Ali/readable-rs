@@ -9,6 +9,11 @@ Apache License, Version 2.0 and carries this notice:
     Copyright (c) 2010 Arc90 Inc
     Copyright (c) 2010-2026 Mozilla and Contributors
 
+and whose source, Readability.js, carries this attribution:
+
+    This code is heavily based on Arc90's readability.js (1.7.1) script
+    available at: http://code.google.com/p/arc90labs-readability
+
 
 Test pages
 ----------
