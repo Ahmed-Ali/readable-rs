@@ -14,3 +14,6 @@ Thumbs.db
 
 # Debug
 *.pdb
+
+# Claude Code: local settings, not part of the project
+.claude/
