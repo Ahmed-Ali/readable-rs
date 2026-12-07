@@ -66,4 +66,4 @@ All options live on [`ExtractOptions`](https://docs.rs/readable-rs/latest/readab
 
 ## License
 
-Apache-2.0 — see [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE).

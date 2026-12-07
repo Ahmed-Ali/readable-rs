@@ -1,0 +1,76 @@
+readable-rs
+Copyright (c) 2024 Ahmed Ali
+
+readable-rs is a Rust port of Readability
+(https://github.com/mozilla/readability), which is licensed under the
+Apache License, Version 2.0 and carries this notice:
+
+    Readability
+    Copyright (c) 2010 Arc90 Inc
+    Copyright (c) 2010-2026 Mozilla and Contributors
+
+
+Test pages
+----------
+
+The pages in test_textures/ (which the published crate leaves out) come from
+Readability's test suite, test/test-pages in the repository above, under the
+same license and notice.
+
+readable-rs changed two of their expected outputs, and each says so in a
+comment at its top: they keep headings that Readability's expected output
+drops.
+
+    engadget/expected.html
+        "Engadget Score", "Pros", "Cons" and "Summary"
+    google-sre-book-1/expected.html
+        "Bigtable SRE: A Tale of Over-Alerting", "Gmail: Predictable,
+        Scriptable Responses from Humans" and "The Long Run"
+
+Each source.html is a copy of a page as its site published it, and each
+expected.html is the article read out of that page. The pages belong to their
+authors and publishers. Those that state a license are credited below; the
+article read out of each is under the same license.
+
+    001
+        "Get your Frontend JavaScript Code Covered", Nicolas Perriault
+        https://nicolas.perriault.net/code/2013/get-your-frontend-javascript-code-covered/
+        CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+    002
+        "This API is so Fetching!", Nikhil Marathe, Mozilla Hacks
+        https://hacks.mozilla.org/2015/03/this-api-is-so-fetching/
+        CC BY-SA 3.0 or any later version:
+        https://creativecommons.org/licenses/by-sa/3.0/
+    ebb-org
+        "On Recent Controversial Events", Bradley M. Kuhn
+        http://ebb.org/bkuhn/
+        CC BY-SA 3.0 US: https://creativecommons.org/licenses/by-sa/3.0/us/
+    google-sre-book-1
+        "Chapter 6 - Monitoring Distributed Systems", Site Reliability
+        Engineering, written by Rob Ewaschuk, edited by Betsy Beyer
+        Copyright (c) 2017 Google, Inc. Published by O'Reilly Media, Inc.
+        CC BY-NC-ND 4.0: https://creativecommons.org/licenses/by-nc-nd/4.0/
+    v8-blog
+        "Outside the web: standalone WebAssembly binaries using Emscripten",
+        Alon Zakai, V8 blog, 21 November 2019
+        CC BY 3.0: https://creativecommons.org/licenses/by/3.0/
+        (its code samples: V8's BSD-style license)
+    wikipedia
+        "Mozilla", Wikipedia contributors
+        https://en.wikipedia.org/wiki/Mozilla
+        CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+    wikipedia-2
+        "New Zealand", Wikipedia contributors
+        https://en.wikipedia.org/wiki/New_Zealand
+        CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+    wikipedia-3
+        "Hermitian matrix", Wikipedia contributors
+        https://en.wikipedia.org/wiki/Hermitian_matrix
+        CC BY-SA 3.0: https://creativecommons.org/licenses/by-sa/3.0/
+
+Code that two pages embed keeps its own credit inside the page:
+
+    liberation-1: KNACSS, Raphael Goetter, Alsacreations, CC BY 3.0 FR
+    medicalnewstoday: css_browser_selector, Rafael Lima, CC BY 2.5
+
+The other pages state no license: their publishers keep all rights.
