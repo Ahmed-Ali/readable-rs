@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 use crate::parser::NodeRef;
 use html5ever::{LocalName, QualName};
 use kuchikikiki::{Attributes, ElementData, NodeData};

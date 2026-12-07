@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 use crate::logging::logger::*;
 use crate::node_ext::{NodeScoreStore, NodeScoreExt};
 use crate::parser::{NodeExt, NodeRef};

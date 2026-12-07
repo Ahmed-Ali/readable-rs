@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 //! Thin wrappers around [`super::logger::PerfLogger`] that compile to a no-op
 //! in release builds (guarded by `cfg!(debug_assertions)`).
 //!

@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 #[cfg(test)]
 mod tests {
     use readable_rs::parser::*;

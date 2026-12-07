@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 /// Span IDs for performance-logging events.  Each ID must be unique;
 /// simply increment when adding a new span.
 pub const EXTRACT: u64 = 1;

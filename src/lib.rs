@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 //! A Rust port of Mozilla's [Readability](https://github.com/nicolo-ribaudo/readability) algorithm
 //! for extracting the main article content from an HTML page.
 //!

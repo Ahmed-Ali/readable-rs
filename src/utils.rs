@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
 use crate::parser::{NodeExt, NodeRef, new_html_element, parse_html};

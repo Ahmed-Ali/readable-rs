@@ -1,3 +1,6 @@
+// Copyright (c) 2024 Ahmed Ali
+// SPDX-License-Identifier: Apache-2.0
+
 use crate::parser::{NodeExt, NodeRef};
 use crate::utils::{get_next_node, text_similarity};
 use regex::Regex;
