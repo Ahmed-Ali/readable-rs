@@ -100,10 +100,10 @@ mod extractor_utils {
         false
     }
 
-    fn get_json_ld_metadata(doc: &NodeRef, logger: &PerfLogger) -> JsonLdMetadata {
-        let mut metadata = JsonLdMetadata::default();
-        let scripts = select_descendants(doc, "script");
-        for script in scripts {
+    /// The page's JSON-LD documents, parsed. One that does not parse is left out.
+    fn json_ld_documents(doc: &NodeRef, logger: &PerfLogger) -> Vec<Value> {
+        let mut documents: Vec<Value> = Vec::new();
+        for script in select_descendants(doc, "script") {
             if script.attr_value("type").as_deref() != Some("application/ld+json") {
                 continue;
             }
@@ -112,8 +112,8 @@ mod extractor_utils {
             let content = crate::utils::CDATA_STRIP
                 .replace_all(script.text_contents().as_str(), "")
                 .replace(|c: char| c.is_control(), " ");
-            let parsed: Value = match serde_json::from_str(content.as_str()) {
-                Ok(v) => v,
+            match serde_json::from_str(content.as_str()) {
+                Ok(parsed) => documents.push(parsed),
                 Err(e) => {
                     d!({
                         add_point_to_span!(
@@ -122,11 +122,43 @@ mod extractor_utils {
                             format!("jsonld_parse_error: {}", e)
                         );
                     });
-                    continue;
                 }
-            };
+            }
+        }
+        documents
+    }
 
-            let candidate = if let Value::Array(arr) = &parsed {
+    /// The node a JSON-LD reference names by its `@id`, among the nodes the
+    /// page's JSON-LD documents define: each document (or each node of a
+    /// list of them) and the nodes of its `@graph`.
+    fn referenced_node<'a>(documents: &'a [Value], id: &str) -> Option<&'a Value> {
+        documents
+            .iter()
+            .flat_map(|document| match document {
+                Value::Array(nodes) => nodes.iter().collect::<Vec<_>>(),
+                node => vec![node],
+            })
+            .flat_map(|node| {
+                std::iter::once(node)
+                    .chain(node.get("@graph").and_then(Value::as_array).into_iter().flatten())
+            })
+            .find(|node| node.get("@id").and_then(Value::as_str) == Some(id))
+    }
+
+    /// An author's name: its own, or, when the author is only a reference to
+    /// a node the page defines elsewhere (`{"@id": ...}`), that node's.
+    fn author_name<'a>(author: &'a Value, documents: &'a [Value]) -> Option<&'a str> {
+        author.get("name").and_then(Value::as_str).or_else(|| {
+            let id = author.get("@id").and_then(Value::as_str)?;
+            referenced_node(documents, id)?.get("name").and_then(Value::as_str)
+        })
+    }
+
+    fn get_json_ld_metadata(doc: &NodeRef, logger: &PerfLogger) -> JsonLdMetadata {
+        let mut metadata = JsonLdMetadata::default();
+        let documents = json_ld_documents(doc, logger);
+        for parsed in documents.iter() {
+            let candidate = if let Value::Array(arr) = parsed {
                 arr.iter().find(|v| json_ld_type_matches(v)).cloned()
             } else {
                 Some(parsed.clone())
@@ -180,12 +212,12 @@ mod extractor_utils {
             }
 
             if let Some(author) = article.get("author") {
-                if let Some(name) = author.get("name").and_then(|v| v.as_str()) {
+                if let Some(name) = author_name(author, &documents) {
                     metadata.by_line = Some(name.trim().to_string());
                 } else if let Some(arr) = author.as_array() {
                     let names = arr
                         .iter()
-                        .filter_map(|v| v.get("name").and_then(|n| n.as_str()))
+                        .filter_map(|v| author_name(v, &documents))
                         .map(|s| s.trim().to_string())
                         .collect::<Vec<_>>();
                     if !names.is_empty() {

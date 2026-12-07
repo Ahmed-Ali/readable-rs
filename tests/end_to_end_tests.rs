@@ -375,6 +375,17 @@ to the next line\"}</script>";
     }
 
     #[test]
+    fn a_json_ld_author_given_by_reference_is_named_by_the_node_it_references() {
+        let json_ld = "<script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"BlogPosting\",
+            \"headline\": \"The Article\", \"author\": {\"@id\": \"https://fakehost/#author\"}}</script>
+            <script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Person\",
+            \"@id\": \"https://fakehost/#author\", \"name\": \"Xu Yang\"}</script>";
+        let html = page(json_ld, "", "<div class=\"byline\"><span class=\"avatar\" aria-hidden=\"true\">X</span><a class=\"author\" rel=\"author\">Xu Yang</a></div>");
+        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        assert_eq!(product.by_line, "Xu Yang");
+    }
+
+    #[test]
     fn the_language_the_page_declares_is_reported() {
         let html = page("", "lang=\"pt-BR\"", "");
         assert_eq!(extract(&html, "http://fakehost/page.html", ExtractOptions::default()).lang, "pt-BR");
