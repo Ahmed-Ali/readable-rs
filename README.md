@@ -8,7 +8,7 @@ This is a faithful port of Mozilla's Readability.js. The scoring algorithm, retr
 
 ```toml
 [dependencies]
-readable-rs = "0.2.3"
+readable-rs = "0.2.4"
 ```
 
 ## Usage
@@ -49,6 +49,8 @@ Given an HTML page, `extract` will:
 6. Extract metadata (title, byline, site name, excerpt, publish date) from `<meta>` tags, JSON-LD, and heuristics
 
 If the first pass yields fewer characters than `char_threshold` (default 500), the algorithm retries with progressively relaxed options.
+
+For pages that use Aquascope, such as [Brown's Rust Book](https://rust-book.cs.brown.edu/#content-changes), the extractor turns the Rust source stored in empty embeds into static `<pre><code>` blocks. It preserves the full source, including lines the interactive view hides. The diagrams require JavaScript and are omitted.
 
 ## Configuration
 
