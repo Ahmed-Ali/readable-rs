@@ -343,6 +343,42 @@ mod extractor_utils {
         }
     }
 
+    /// Aquascope stores the Rust source as a JSON string on an empty widget.
+    /// Restore it before article cleanup discards empty divs.
+    fn restore_aquascope_code(doc: &NodeRef) {
+        for embed in select_descendants(doc, "div.aquascope-embed[data-code]") {
+            if !embed.children().all(|child| is_whitespace_node(&child)) {
+                continue;
+            }
+            let Some(encoded) = embed.attr_value("data-code") else {
+                continue;
+            };
+            let Ok(source) = serde_json::from_str::<String>(&encoded) else {
+                continue;
+            };
+            if source.trim().is_empty() {
+                continue;
+            }
+
+            let pre = new_html_element("pre");
+            // Preserve anchors and visibility without copying the visualization data.
+            for name in ["id", "hidden", "aria-hidden", "style"] {
+                if let Some(value) = embed.attr_value(name) {
+                    pre.as_element()
+                        .unwrap()
+                        .attributes
+                        .borrow_mut()
+                        .insert(name, value);
+                }
+            }
+            let code = new_html_element("code");
+            code.append(NodeRef::new_text(source));
+            pre.append(code);
+            embed.insert_before(pre);
+            embed.detach();
+        }
+    }
+
     pub fn prep_doc(doc: &NodeRef, remove_style_tags: bool, logger: &PerfLogger) {
         start_span!(logger, PREP_DOC);
         remove_tags_with_selector(doc, "script");
@@ -355,6 +391,7 @@ mod extractor_utils {
             remove_tags_with_selector(doc, "style");
             add_point_to_span_str!(logger, PREP_DOC, "remove_style_done");
         }
+        restore_aquascope_code(doc);
         replace_consecutive_brs_with_p(doc);
         add_point_to_span_str!(logger, PREP_DOC, "replace_consecutive_brs_with_p_done");
         rename_tags_with_selector(doc, "font", "span");

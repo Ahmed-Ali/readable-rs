@@ -356,6 +356,43 @@ mod page_details {
     }
 
     #[test]
+    fn aquascope_source_survives_as_literal_code() {
+        let embed = r#"<div class="aquascope-embed" data-code="&quot;fn main() {&#92;n    let s = &amp;&#92;&quot;&lt;img&gt;&#92;&quot;;&#92;n}&quot;" data-responses="{}"> </div>"#;
+        let html = page("", "", embed);
+        let content = extract(&html, "https://example.com/", ExtractOptions::default())
+            .content
+            .unwrap();
+        let code = content.select_first("pre > code").unwrap();
+        assert_eq!(
+            code.as_node().text_contents(),
+            "fn main() {\n    let s = &\"<img>\";\n}"
+        );
+        assert!(content.select_first("img, [data-responses]").is_err());
+    }
+
+    #[test]
+    fn aquascope_conversion_only_replaces_empty_valid_placeholders() {
+        let html = page(
+            "", "",
+            r#"
+            <div class="aquascope-embed" data-code="invalid"></div>
+            <div class="aquascope-embed" data-code='"hidden"' hidden></div>
+            <div data-code='"unrelated"'></div>
+            <div class="aquascope-embed" data-code='"duplicate"'><pre><code>existing</code></pre></div>
+        "#,
+        );
+        let content = extract(&html, "https://example.com/", ExtractOptions::default())
+            .content
+            .unwrap();
+        let blocks: Vec<_> = content
+            .select("pre")
+            .unwrap()
+            .map(|node| node.as_node().text_contents())
+            .collect();
+        assert_eq!(blocks, ["existing"]);
+    }
+
+    #[test]
     fn words_in_neighbouring_inline_elements_stay_apart() {
         let html = page("", "", "<p><span>General</span> <span>15.3</span> <em>Coding</em> <b>17.9</b></p>");
         let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
