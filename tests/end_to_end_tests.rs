@@ -371,12 +371,49 @@ mod page_details {
     }
 
     #[test]
-    fn aquascope_conversion_only_replaces_empty_valid_placeholders() {
+    fn rendered_aquascope_uses_the_full_source_instead_of_editor_and_diagram_text() {
         let html = page(
-            "", "",
+            "",
+            "",
+            r#"
+            <div class="example aquascope" id="borrow" data-code="&quot;fn main() {\n    let s = &amp;\&quot;&lt;img&gt;\&quot;;\n}&quot;" data-responses="{}">
+                <div class="cm-editor">
+                    <div class="hidden-line cm-line">fn main() {</div>
+                    <div class="cm-line">let s = <span class="step-marker">L1</span></div>
+                </div>
+                <div class="memory stack"><table><tr><td>diagram cell</td></tr></table></div>
+            </div>
+            "#,
+        );
+        let content = extract(&html, "https://example.com/", ExtractOptions::default())
+            .content
+            .unwrap();
+        let code = content.select_first("pre#borrow > code").unwrap();
+        assert_eq!(
+            code.as_node().text_contents(),
+            "fn main() {\n    let s = &\"<img>\";\n}"
+        );
+        assert_eq!(content.select("pre").unwrap().count(), 1);
+        assert!(
+            content
+                .select_first("img, table, [data-code], [data-responses]")
+                .is_err()
+        );
+        assert!(!content.text_contents().contains("L1"));
+    }
+
+    #[test]
+    fn aquascope_leaves_fallback_content_intact_and_respects_visibility() {
+        let html = page(
+            "",
+            "",
             r#"
             <div class="aquascope-embed" data-code="invalid"></div>
             <div class="aquascope-embed" data-code='"hidden"' hidden></div>
+            <div class="aquascope" data-code="invalid"><pre>fallback</pre></div>
+            <div class="aquascope" data-code='"  "'><pre>blank source</pre></div>
+            <div class="aquascope" data-code='42'><pre>non-string source</pre></div>
+            <div class="aquascope" data-code='"hidden"' aria-hidden="true"><span>L1</span></div>
             <div data-code='"unrelated"'></div>
             <div class="aquascope-embed" data-code='"duplicate"'><pre><code>existing</code></pre></div>
         "#,
@@ -389,7 +426,10 @@ mod page_details {
             .unwrap()
             .map(|node| node.as_node().text_contents())
             .collect();
-        assert_eq!(blocks, ["existing"]);
+        assert_eq!(
+            blocks,
+            ["fallback", "blank source", "non-string source", "existing"]
+        );
     }
 
     #[test]

@@ -343,11 +343,16 @@ mod extractor_utils {
         }
     }
 
-    /// Aquascope stores the Rust source as a JSON string on an empty widget.
-    /// Restore it before article cleanup discards empty divs.
+    /// Aquascope keeps the full Rust source in data-code when it replaces an
+    /// empty placeholder with an editor and memory diagrams.
     fn restore_aquascope_code(doc: &NodeRef) {
-        for embed in select_descendants(doc, "div.aquascope-embed[data-code]") {
-            if !embed.children().all(|child| is_whitespace_node(&child)) {
+        let selector = "div.aquascope-embed[data-code], div.aquascope[data-code]";
+        for embed in select_descendants(doc, selector) {
+            let rendered = embed
+                .attr_value("class")
+                .is_some_and(|classes| classes.split_ascii_whitespace().any(|c| c == "aquascope"));
+            // A populated placeholder may already contain a static fallback.
+            if !rendered && !embed.children().all(|child| is_whitespace_node(&child)) {
                 continue;
             }
             let Some(encoded) = embed.attr_value("data-code") else {

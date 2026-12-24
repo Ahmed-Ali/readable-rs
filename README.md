@@ -50,7 +50,7 @@ Given an HTML page, `extract` will:
 
 If the first pass yields fewer characters than `char_threshold` (default 500), the algorithm retries with progressively relaxed options.
 
-For pages that use Aquascope, such as [Brown's Rust Book](https://rust-book.cs.brown.edu/#content-changes), the extractor turns the Rust source stored in empty embeds into static `<pre><code>` blocks. It preserves the full source, including lines the interactive view hides. The diagrams require JavaScript and are omitted.
+For pages that use Aquascope, such as [Brown's Rust Book](https://rust-book.cs.brown.edu/#content-changes), the extractor reads the Rust source from `data-code` in both the original HTML and the page rendered by a browser. Each example becomes a static `<pre><code>` block that includes lines the interactive view hides and omits the editor controls and diagrams.
 
 ## Configuration
 
