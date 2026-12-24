@@ -8,7 +8,7 @@ This is a faithful port of Mozilla's Readability.js. The scoring algorithm, retr
 
 ```toml
 [dependencies]
-readable-rs = "0.2.4"
+readable-rs = "0.2.5"
 ```
 
 ## Usage
