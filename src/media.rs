@@ -168,12 +168,12 @@ pub fn unwrap_noscript_images(doc: &NodeRef) {
         {
             let old = old_img.attributes.borrow();
             let mut new = new_img.attributes.borrow_mut();
-            for name in ["src", "srcset", "alt"] {
+            for name in ["src", "srcset", "alt", "id"] {
                 let Some(value) = old.get(name).filter(|s| !s.is_empty()) else {
                     continue;
                 };
                 match new.get(name) {
-                    Some(current) if current != value && name != "alt" => {
+                    Some(current) if current != value && matches!(name, "src" | "srcset") => {
                         new.insert(format!("data-old-{name}"), value.to_owned());
                     }
                     None => {
@@ -183,8 +183,8 @@ pub fn unwrap_noscript_images(doc: &NodeRef) {
                 }
             }
         }
-        previous.insert_after(new_img.as_node().clone());
-        previous.detach();
+        old_img.as_node().insert_after(new_img.as_node().clone());
+        old_img.as_node().detach();
     }
 }
 
@@ -232,55 +232,4 @@ pub fn is_possibly_useful_video_node(node: &NodeRef, tag: &str) -> bool {
                 | "upload.wikimedia.org"
                 | "player.twitch.tv"
         )
-}
-
-/// Reduce responsive images to a single source for static EPUB readers.
-pub fn prepare_epub_media(root: &NodeRef) {
-    fn first_candidate(node: &NodeRef) -> Option<String> {
-        let set = node.attr_value("srcset")?;
-        let url = set.split_ascii_whitespace().next()?.trim_end_matches(',');
-        (!url.is_empty()).then(|| url.to_owned())
-    }
-
-    apply(root, &["picture"], |picture, _| {
-        let image = picture
-            .select_first("img")
-            .ok()
-            .map(|i| i.as_node().clone())
-            .unwrap_or_else(|| new_html_element("img"));
-        if image.attr_value("src").is_none()
-            && image.attr_value("srcset").is_none()
-            && let Some(src) = picture
-                .select("source")
-                .unwrap()
-                .find_map(|s| first_candidate(s.as_node()))
-        {
-            image
-                .as_element()
-                .unwrap()
-                .attributes
-                .borrow_mut()
-                .insert("src", src);
-        }
-        picture.insert_before(image);
-        picture.detach();
-    });
-    apply(root, &["img"], |image, _| {
-        let src = image
-            .attr_value("src")
-            .filter(|s| !s.trim().is_empty())
-            .or_else(|| first_candidate(image));
-        if let Some(src) = src {
-            let mut attrs = image.as_element().unwrap().attributes.borrow_mut();
-            attrs.insert("src", src);
-            for name in ["sizes", "srcset", "loading", "data-src", "data-srcset"] {
-                attrs.remove(name);
-            }
-        } else {
-            if let Some(alt) = image.attr_value("alt") {
-                image.insert_before(NodeRef::new_text(alt));
-            }
-            image.detach();
-        }
-    });
 }

@@ -540,3 +540,84 @@ fn chapter_join_stops_at_navigation_and_link_lists() {
         assert!(!doc.text_contents().contains("Unrelated"));
     }
 }
+
+#[test]
+fn responsive_selection_is_explicit_and_preserves_links_and_alt_text() {
+    use readable_rs::{ImageSelection::*, select_image_sources};
+    for (mode, name) in [
+        (Static, "fallback"),
+        (HighestQuality, "large"),
+        (FitWidth(850), "mid"),
+        (FitWidth(250), "small"),
+    ] {
+        let doc = in_article(
+            "<a href='full'><picture id='photo'><img alt='Sketch' src='fallback' srcset='mid 800w,large 1200w, invalid 0w, small 400w'></picture></a>",
+        );
+        let html = doc.to_string();
+        select_image_sources(&doc, Browser);
+        assert_eq!(doc.to_string(), html);
+        select_image_sources(&doc, mode);
+        assert!(doc.select_first("picture,[srcset]").is_err());
+        assert!(doc.select_first("#photo").is_ok());
+        assert_eq!(
+            doc.select_first("a[href] img[alt=Sketch]")
+                .unwrap()
+                .as_node()
+                .attr_value("src")
+                .unwrap(),
+            format!("https://example.org/book/{name}")
+        );
+    }
+    let doc = in_article(
+        "<picture><source media='print' srcset='print 2x'><source srcset='one 1x,two 2x'><img src='fallback'></picture>",
+    );
+    select_image_sources(&doc, HighestQuality);
+    assert!(
+        doc.select_first("img[src='https://example.org/book/two']")
+            .is_ok()
+    );
+}
+
+#[test]
+fn noscript_recovery_keeps_an_existing_link() {
+    let doc = in_article(
+        "<a href='large'><img id='diagram' src='preview.png'></a><noscript><img src='full.png'></noscript>",
+    );
+    assert!(doc.select_first("a[href='https://example.org/book/large'] img#diagram[src='https://example.org/book/full.png']").is_ok());
+}
+
+#[test]
+fn retain_semantic_content_and_remove_code_controls() {
+    let doc = in_article(
+        "<details><summary>Definitions</summary><dl><dt>Term</dt><dd>Meaning</dd></dl></details>\
+        <blockquote cite='../source'>Quote <cite>Author</cite></blockquote>\
+        <table summary='Status'><tr><td>Ready</td></tr></table>\
+        <div role='toolbar'><a href='copy'>Copy code</a></div><pre><code>hello</code></pre>",
+    );
+    for selector in [
+        "details summary",
+        "dl dt + dd",
+        "blockquote[cite='https://example.org/source'] cite",
+        "table[summary] td",
+        "pre code",
+    ] {
+        assert!(doc.select_first(selector).is_ok(), "{selector}");
+    }
+    assert!(!doc.text_contents().contains("Copy code"));
+}
+
+#[test]
+fn static_selection_skips_empty_sources_and_malformed_descriptors() {
+    let doc = in_article(
+        "<img src='' srcset='bad 0w, ignore NaNx, good 2x'><img srcset='data:image/png;base64,AAAA 1x, second 2x'>",
+    );
+    readable_rs::select_image_sources(&doc, readable_rs::ImageSelection::Static);
+    assert!(
+        doc.select_first("img[src='https://example.org/book/good']")
+            .is_ok()
+    );
+    assert!(
+        doc.select_first("img[src='data:image/png;base64,AAAA']")
+            .is_ok()
+    );
+}

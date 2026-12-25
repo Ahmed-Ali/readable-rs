@@ -11,7 +11,7 @@ use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
 use crate::media::{fix_lazy_images, has_usable_media, is_possibly_useful_video_node};
 use crate::models::ExtractOptions;
-use crate::node_ext::NodeScoreStore;
+use crate::node_ext::{NodeScoreExt, NodeScoreStore};
 use crate::parser::{NodeExt, NodeRef, new_html_element, parse_html};
 use crate::utils::*;
 use std::cell::LazyCell;
@@ -101,7 +101,7 @@ impl<'a> ContentParser<'a> {
 
         fix_lazy_images(article_content);
         if self.options.ready_for_epub {
-            crate::media::prepare_epub_media(article_content);
+            crate::select_image_sources(article_content, crate::ImageSelection::Static);
         }
 
         // Clean out junk from the article content
@@ -138,6 +138,13 @@ impl<'a> ContentParser<'a> {
             });
         }
 
+        // Strip code controls without discarding a sample nested inside a toolbar.
+        remove_nodes(article_content, "[role=toolbar]", |n, _| {
+            n.select_first("code,pre").is_err()
+                && (has_ancestor_tag(n, "pre", 1)
+                    || n.parent()
+                        .is_some_and(|p| p.children().any(|c| c.element_name() == Some("pre"))))
+        });
         for t in &["input", "textarea", "select", "button"] {
             remove_nodes(article_content, t, |_, _| true);
         }
@@ -213,6 +220,9 @@ impl<'a> ContentParser<'a> {
         });
 
         apply(article_content, &["table"], |table, _| {
+            if table.is_readability_data_table(store) {
+                return;
+            }
             let tbody = if contains_single_tag_in_element(table, "tbody") {
                 table.first_element_child().unwrap()
             } else {

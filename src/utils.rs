@@ -82,8 +82,6 @@ pub static TOKENIZE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").unwrap());
 pub static B64_DATA_URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^data:\s*([^\s;,]+)\s*;\s*base64\s*,").unwrap());
-pub static SRCSET_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\S+)(\s+[\d.]+[xw])?(\s*(?:,|$))").unwrap());
 pub static COMMA_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\u002C|\u060C|\uFE50|\uFE10|\uFE11|\u2E41|\u2E34|\u2E32|\u3001|\uFF0C").unwrap()
 });
@@ -1149,19 +1147,15 @@ pub fn to_absolute_uri(uri: &str, doc_uri: &str, base_path: &str) -> String {
 
 /// Resolve each URL in a `srcset` attribute against the document base.
 fn resolve_srcset(srcset: &str, doc_uri: &str, base_path: &str) -> String {
-    // Replacing matches in place preserves separators, including whitespace
-    // between candidates and commas inside data URLs.
-    SRCSET_URL
-        .replace_all(srcset, |caps: &regex::Captures| {
-            let absolute = to_absolute_uri(&caps[1], doc_uri, base_path);
-            format!(
-                "{}{}{}",
-                absolute,
-                caps.get(2).map_or("", |m| m.as_str()),
-                &caps[3]
-            )
-        })
-        .into_owned()
+    let mut output = String::with_capacity(srcset.len());
+    let mut last = 0;
+    for (range, _) in crate::images::candidates(srcset) {
+        output.push_str(&srcset[last..range.start]);
+        last = range.end;
+        output.push_str(&to_absolute_uri(&srcset[range], doc_uri, base_path));
+    }
+    output.push_str(&srcset[last..]);
+    output
 }
 
 /// Rewrite all relative URLs in `<a>`, `<img>`, `<picture>`, `<figure>`,
@@ -1240,9 +1234,22 @@ pub fn replace_relative_urls_with_absolute(node: &NodeRef, doc_uri: &str, base_p
         }
     }
 
+    for quote in select_descendants(node, "blockquote[cite], q[cite], del[cite], ins[cite]") {
+        if let Some(value) = quote.attr_value("cite").filter(|v| !v.trim().is_empty()) {
+            quote
+                .as_element()
+                .unwrap()
+                .attributes
+                .borrow_mut()
+                .insert("cite", to_absolute_uri(&value, doc_uri, base_path));
+        }
+    }
     for tag in ["img", "picture", "figure", "video", "audio", "source"] {
         for media in select_descendants(node, tag) {
-            if let Some(src) = media.attr_value("src") {
+            if let Some(src) = media
+                .attr_value("src")
+                .filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("null"))
+            {
                 let absolute = to_absolute_uri(src.as_str(), doc_uri, base_path);
                 if let Some(e) = media.as_element() {
                     e.attributes.borrow_mut().insert("src", absolute);
@@ -1316,7 +1323,7 @@ mod tests {
         ));
     }
 
-    // --- 4c: B64_DATA_URL and SRCSET_URL regex correctness ---
+    // --- 4c: data URLs and responsive image candidates ---
 
     #[test]
     fn b64_data_url_matches_valid_data_uri() {
@@ -1339,22 +1346,25 @@ mod tests {
     #[test]
     fn srcset_url_parses_single_entry() {
         let input = "https://example.com/img.png 2x";
-        let caps: Vec<_> = SRCSET_URL.captures_iter(input).collect();
-        assert!(!caps.is_empty(), "SRCSET_URL should match a srcset entry");
-        assert_eq!(
-            caps[0].get(1).unwrap().as_str(),
-            "https://example.com/img.png"
-        );
-        assert_eq!(caps[0].get(2).unwrap().as_str().trim(), "2x");
+        let (range, desc) = crate::images::candidates(input).next().unwrap();
+        assert_eq!(&input[range], "https://example.com/img.png");
+        assert_eq!(desc, "2x");
     }
 
     #[test]
     fn srcset_url_parses_multiple_entries() {
-        let input = "small.jpg 480w, large.jpg 800w";
-        let caps: Vec<_> = SRCSET_URL.captures_iter(input).collect();
-        assert_eq!(caps.len(), 2, "SRCSET_URL should match both srcset entries");
-        assert_eq!(caps[0].get(1).unwrap().as_str(), "small.jpg");
-        assert_eq!(caps[1].get(1).unwrap().as_str(), "large.jpg");
+        let input = "small.jpg 480w,large.jpg 800w, data:image/png;base64,abc 1x";
+        let entries: Vec<_> = crate::images::candidates(input)
+            .map(|(r, d)| (&input[r], d))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("small.jpg", "480w"),
+                ("large.jpg", "800w"),
+                ("data:image/png;base64,abc", "1x")
+            ]
+        );
     }
 
     // --- 4d: has_ancestor_tag_with_predicate depth check ---

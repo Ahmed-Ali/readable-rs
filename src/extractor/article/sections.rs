@@ -48,6 +48,7 @@ pub(super) fn preserve_tag(name: &str) -> bool {
             | "table"
             | "blockquote"
             | "dl"
+            | "details"
             | "math"
     )
 }
@@ -62,6 +63,9 @@ fn supports_prose(node: &NodeRef, logger: &PerfLogger) -> bool {
     }
     match node.element_name() {
         Some("pre" | "math") => true,
+        Some("details") => {
+            node.select_first("summary").is_ok() && get_link_density(node, logger) < 0.25
+        }
         // Lazy sources are promoted later, during cleanup of the selected blocks.
         Some("figure") => {
             node.select_first("figcaption").is_ok()

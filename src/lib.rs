@@ -39,7 +39,9 @@ macro_rules! d {
 mod logging;
 mod extractor;
 
+mod images;
 mod media;
+pub use images::{ImageSelection, select_image_sources};
 mod models;
 mod node_ext;
 mod node_utils;
