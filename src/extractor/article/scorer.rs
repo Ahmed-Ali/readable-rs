@@ -137,7 +137,7 @@ pub fn score_elements(
         "find_potential_top_candidates_begin"
     );
     let top_candidates =
-        get_top_candidates(&candidates, store, max_number_of_top_candidates, logger);
+        get_top_candidates(candidates, store, max_number_of_top_candidates, logger);
     add_point_to_span_str!(logger, CONTENT_SCORING, "find_potential_top_candidates_end");
 
     add_point_to_span_str!(logger, CONTENT_SCORING, "find_top_candidate_begin");
@@ -261,19 +261,18 @@ pub fn score_elements(
 }
 
 fn get_top_candidates(
-    all_candidates: &[NodeRef],
+    mut top_candidates: Vec<NodeRef>,
     store: &mut NodeScoreStore,
     max_number_of_top_candidates: usize,
     logger: &PerfLogger,
 ) -> Vec<NodeRef> {
     start_span!(logger, CS_GET_TOP_CANDIDATES);
-    let mut top_candidates: Vec<NodeRef> = vec![];
     annotate_span!(
         logger,
         CS_GET_TOP_CANDIDATES,
         format!(
             "Will calculate readability for: {} candidate",
-            all_candidates.len()
+            top_candidates.len()
         )
     );
     add_point_to_span_str!(
@@ -281,9 +280,8 @@ fn get_top_candidates(
         CS_GET_TOP_CANDIDATES,
         "calculate_candidates_score_begin"
     );
-    for c in all_candidates {
+    for c in &top_candidates {
         recalculate_candidate_readability_score_using_link_density(c, store, logger);
-        top_candidates.push(c.clone());
     }
     add_point_to_span_str!(
         logger,

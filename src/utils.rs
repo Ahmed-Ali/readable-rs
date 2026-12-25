@@ -1,9 +1,15 @@
 // Copyright (c) 2024 Ahmed Ali
 // SPDX-License-Identifier: Apache-2.0
 
+mod text;
+mod urls;
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
 use crate::parser::{NodeExt, NodeRef, new_html_element};
+pub use text::*;
+pub use urls::replace_relative_urls_with_absolute;
+#[cfg(test)]
+use urls::to_absolute_uri;
 
 use regex::Regex;
 use std::collections::HashSet;
@@ -152,6 +158,17 @@ pub fn remove_tags_with_selector(node: &NodeRef, selector: &str) {
 /// Return all descendants of `node` that match `selector`, excluding `node`
 /// itself.  An invalid selector returns an empty `Vec` rather than panicking.
 pub fn select_descendants(node: &NodeRef, selector: &str) -> Vec<NodeRef> {
+    // Most cleanup passes request a single lowercase HTML tag.
+    if !selector.is_empty()
+        && selector
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    {
+        return node
+            .descendants()
+            .filter(|n| n.element_name() == Some(selector))
+            .collect();
+    }
     match node.select(selector) {
         Ok(iter) => iter
             .filter_map(|e| {
@@ -231,7 +248,10 @@ pub fn is_element_without_content(node: &NodeRef) -> bool {
     if node.as_element().is_none() {
         return false;
     }
-    if !node.text_contents().trim().is_empty() {
+    if node
+        .descendants()
+        .any(|n| n.as_text().is_some_and(|t| !t.borrow().trim().is_empty()))
+    {
         return false;
     }
     if !select_descendants(node, "img").is_empty() {
@@ -445,7 +465,9 @@ pub fn is_empty_node(node: &NodeRef) -> bool {
     {
         return false;
     }
-    node.text_contents().trim().is_empty()
+    !node
+        .descendants()
+        .any(|n| n.as_text().is_some_and(|t| !t.borrow().trim().is_empty()))
         && !has_media(node)
         && node.select_first("td, th, a[id]:empty").is_err()
 }
@@ -592,385 +614,6 @@ pub fn get_node_ancestors(node: &NodeRef, max_depth: i16) -> Vec<NodeRef> {
     ancestors
 }
 
-/// Compute the ratio of link-text length to total text length inside `node`.
-/// Anchor links whose `href` is a bare hash (`#…`) contribute at only 30 %
-/// of their actual length, because in-page navigation links are common in
-/// legitimate content.  Returns `0.0` when the node has no text at all.
-pub fn get_link_density(node: &NodeRef, logger: &PerfLogger) -> f64 {
-    start_span!(logger, GET_LINK_DENSITY);
-    add_point_to_span_str!(logger, GET_LINK_DENSITY, "get_node_normalized_text_begin");
-    let text_length = get_normalized_text_length(node, logger);
-    add_point_to_span_str!(logger, GET_LINK_DENSITY, "get_node_normalized_text_end");
-    if text_length == 0 {
-        annotate_span_str!(
-            logger,
-            GET_LINK_DENSITY,
-            "early return because node content is empty"
-        );
-        end_span!(logger, GET_LINK_DENSITY);
-        return 0.0;
-    }
-
-    let mut link_length = 0.0_f64;
-    add_point_to_span_str!(logger, GET_LINK_DENSITY, "sum_link_text_lengths_begin");
-    for a in select_descendants(node, "a") {
-        let mut coefficient = 1.0;
-        if let Some(href) = a.attr_value("href")
-            && href.trim().starts_with('#')
-        {
-            coefficient = 0.3;
-        }
-        link_length += get_normalized_text_length(&a, logger) as f64 * coefficient;
-    }
-    add_point_to_span_str!(logger, GET_LINK_DENSITY, "sum_link_text_lengths_end");
-    let result = link_length / (text_length as f64);
-    end_span!(logger, GET_LINK_DENSITY);
-    result
-}
-
-fn get_normalized_text_length(node: &NodeRef, logger: &PerfLogger) -> usize {
-    start_span!(logger, NORMALIZE_AND_COUNT_CHARS);
-    add_point_to_span_str!(
-        logger,
-        NORMALIZE_AND_COUNT_CHARS,
-        "get_normalized_txt_begin"
-    );
-    let txt = get_normalized_text_content(node, logger);
-    add_point_to_span_str!(logger, NORMALIZE_AND_COUNT_CHARS, "get_normalized_txt_end");
-
-    add_point_to_span_str!(logger, NORMALIZE_AND_COUNT_CHARS, "count_chars_begin");
-    let count = txt.chars().count();
-    add_point_to_span_str!(logger, NORMALIZE_AND_COUNT_CHARS, "count_chars_end");
-    end_span!(logger, NORMALIZE_AND_COUNT_CHARS);
-    count
-}
-
-/// Extract the full text content of `node` and collapse all runs of
-/// whitespace into single spaces (leading/trailing whitespace is trimmed).
-pub fn get_normalized_text_content(node: &NodeRef, logger: &PerfLogger) -> String {
-    start_span!(logger, NORMALIZE_NODE_TEXT);
-
-    add_point_to_span_str!(logger, NORMALIZE_NODE_TEXT, "get_text_contents_begin");
-    let txt = node.text_contents();
-    add_point_to_span_str!(logger, NORMALIZE_NODE_TEXT, "get_text_contents_end");
-    add_point_to_span_str!(logger, NORMALIZE_NODE_TEXT, "remove_duplicate_spaces_begin");
-    let txt = normalize_text(txt.trim());
-    add_point_to_span_str!(logger, NORMALIZE_NODE_TEXT, "remove_duplicate_spaces_end");
-    end_span!(logger, NORMALIZE_NODE_TEXT);
-    txt
-}
-
-static NORMALIZE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s{2,}").unwrap());
-
-/// Collapse every run of two or more whitespace characters in `src` into a
-/// single ASCII space.
-pub fn normalize_text(src: &str) -> String {
-    NORMALIZE_REGEX.replace_all(src, " ").to_string()
-}
-
-/// Return `true` if `text` (after trimming and zero-width-space removal)
-/// is a known ad or "loading …" placeholder in any supported language
-/// (English, French, Spanish, German, Chinese, Russian).
-pub fn matches_ad_or_loading(text: &str) -> bool {
-    fn is_loading_word(s: &str) -> bool {
-        let lowered = s.to_lowercase();
-        let bases = ["loading", "正在加载", "загрузка", "chargement", "cargando"];
-        for base in bases {
-            if lowered == base {
-                return true;
-            }
-            let dots = format!("{}...", base);
-            if lowered == dots {
-                return true;
-            }
-            let ellipsis = format!("{}…", base);
-            if lowered == ellipsis {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn is_ad_word(s: &str) -> bool {
-        let lowered = s.to_lowercase();
-        matches!(
-            lowered.as_str(),
-            "ad" | "advertising"
-                | "advertisement"
-                | "pub"
-                | "publicite"
-                | "publicité"
-                | "werb"
-                | "werbung"
-                | "广告"
-                | "реклама"
-                | "anuncio"
-        )
-    }
-
-    let trimmed = text.trim();
-    if is_ad_word(trimmed) || is_loading_word(trimmed) {
-        return true;
-    }
-
-    let compact: String = trimmed
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '\u{200b}' && *c != '\u{feff}')
-        .collect();
-    is_ad_word(compact.as_str()) || is_loading_word(compact.as_str())
-}
-
-/// Like [`normalize_text`], but preserves Unicode non-breaking and
-/// typographic space characters (U+00A0, U+2000–U+200A, etc.) instead
-/// of collapsing them.  Used when generating the final output so that
-/// intentional non-breaking spaces survive.
-pub fn normalize_text_preserve_nbsp(src: &str) -> String {
-    let mut out = String::new();
-    let mut in_ws = false;
-    for ch in src.chars() {
-        if is_preserved_unicode_space(ch) {
-            out.push(ch);
-            in_ws = false;
-            continue;
-        }
-        if is_ascii_whitespace(ch) {
-            if !in_ws {
-                out.push(' ');
-                in_ws = true;
-            }
-        } else {
-            out.push(ch);
-            in_ws = false;
-        }
-    }
-    out
-}
-
-fn is_ascii_whitespace(ch: char) -> bool {
-    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0C')
-}
-
-fn is_preserved_unicode_space(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{00A0}' | // NO-BREAK SPACE
-        '\u{1680}' | // OGHAM SPACE MARK
-        '\u{2000}' | '\u{2001}' | '\u{2002}' | '\u{2003}' | '\u{2004}' |
-        '\u{2005}' | '\u{2006}' | '\u{2007}' | '\u{2008}' | '\u{2009}' |
-        '\u{200A}' | // EN/EM/THIN/HAIR spaces
-        '\u{202F}' | // NARROW NO-BREAK SPACE
-        '\u{205F}' | // MEDIUM MATHEMATICAL SPACE
-        '\u{3000}' // IDEOGRAPHIC SPACE
-    )
-}
-
-/// Compute a similarity score between two strings in the range `[0.0, 1.0]`.
-///
-/// The algorithm tokenises both strings on non-alphanumeric boundaries,
-/// lowercases, then measures how much of `text_b`'s token sequence is
-/// *not* present in `text_a`.  A score of `1.0` means `text_b`'s tokens
-/// are a subset of `text_a`'s; `0.0` means no overlap.  Used to detect
-/// when an `<h1>` / `<h2>` duplicates the page title.
-pub fn text_similarity(text_a: &str, text_b: &str) -> f64 {
-    if !text_a.trim().is_empty() && normalize_text(text_a.trim()) == normalize_text(text_b.trim()) {
-        return 1.0;
-    }
-    let tokens_a: HashSet<String> = TOKENIZE_REGEX
-        .split(&text_a.to_lowercase())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect();
-    let tokens_b: Vec<String> = TOKENIZE_REGEX
-        .split(&text_b.to_lowercase())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect();
-
-    if tokens_a.is_empty() || tokens_b.is_empty() {
-        return 0.0;
-    }
-
-    let uniq_tokens_b: Vec<&String> = tokens_b.iter().filter(|t| !tokens_a.contains(*t)).collect();
-    let uniq_len: usize = uniq_tokens_b
-        .iter()
-        .map(|s| s.chars().count())
-        .sum::<usize>()
-        + uniq_tokens_b.len().saturating_sub(1);
-    let total_len: usize = tokens_b.iter().map(|s| s.chars().count()).sum::<usize>()
-        + tokens_b.len().saturating_sub(1);
-    let distance_b = uniq_len as f64 / total_len as f64;
-    1.0 - distance_b
-}
-
-/// Decode the five named HTML entities (`&quot;` `&amp;` `&apos;` `&lt;`
-/// `&gt;`) and all numeric character references (`&#…;` / `&#x…;`) in
-/// `value`.  Invalid code points are replaced with U+FFFD.
-pub fn unescape_html_entities(value: &str) -> String {
-    if value.is_empty() {
-        return value.to_string();
-    }
-
-    let replaced =
-        UNESCAPE_NAMED_ENTITIES.replace_all(value, |caps: &regex::Captures| {
-            match caps.get(0).map(|m| m.as_str()).unwrap_or_default() {
-                "&quot;" => "\"",
-                "&amp;" => "&",
-                "&apos;" => "'",
-                "&lt;" => "<",
-                "&gt;" => ">",
-                _ => "",
-            }
-        });
-
-    let replaced = UNESCAPE_NUMERIC_ENTITIES.replace_all(&replaced, |caps: &regex::Captures| {
-        let num = if let Some(hex) = caps.get(1) {
-            u32::from_str_radix(hex.as_str(), 16).unwrap_or(0)
-        } else if let Some(dec) = caps.get(2) {
-            dec.as_str().parse::<u32>().unwrap_or(0)
-        } else {
-            0
-        };
-
-        let num = if num == 0 || num > 0x10FFFF || (0xD800..=0xDFFF).contains(&num) {
-            0xFFFD
-        } else {
-            num
-        };
-        std::char::from_u32(num).unwrap_or('\u{FFFD}').to_string()
-    });
-
-    replaced.into_owned()
-}
-
-/// Normalise whitespace in every text node under `root`, merging adjacent
-/// text nodes and collapsing runs of whitespace while preserving
-/// non-breaking spaces.  Content inside `<pre>`, `<code>`, `<textarea>`,
-/// `<script>`, `<style>`, `<svg>`, and `<math>` is left untouched.
-pub fn normalize_text_nodes(root: &NodeRef) {
-    let skip_tags = ["pre", "code", "textarea", "script", "style", "svg", "math"];
-    let nodes: Vec<_> = root.descendants().collect();
-    for n in nodes {
-        if let Some(text) = n.as_text() {
-            // Whitespace is content anywhere inside these, not only directly
-            // under them: a highlighter wraps the lines of a <pre> in spans
-            let inside_skipped_tag = n.ancestors().any(|ancestor| {
-                ancestor
-                    .element_name()
-                    .is_some_and(|tag| skip_tags.contains(&tag.to_lowercase().as_str()))
-            });
-            if inside_skipped_tag {
-                continue;
-            }
-            let current = text.borrow().to_string();
-            if let Some(next) = n.next_sibling()
-                && let Some(next_text) = next.as_text()
-            {
-                let merged = format!("{}{}", current, next_text.borrow());
-                let normalized = normalize_text_preserve_nbsp(merged.as_str());
-                let new_node = NodeRef::new_text(normalized);
-                n.insert_after(new_node);
-                n.detach();
-                next.detach();
-                continue;
-            }
-            let normalized = normalize_text_preserve_nbsp(current.as_str());
-            if normalized.trim().is_empty() {
-                let prev = n.previous_sibling();
-                let next = n.next_sibling();
-                match (prev.clone(), next.clone()) {
-                    (Some(prev_node), Some(next_node)) => {
-                        // Between two inline elements the space is all that
-                        // keeps their words apart: "<b>Score</b> <i>15</i>"
-                        if prev_node.as_text().is_none()
-                            && next_node.as_text().is_none()
-                            && is_phrasing_content(&prev_node)
-                            && is_phrasing_content(&next_node)
-                        {
-                            n.insert_before(NodeRef::new_text(" "));
-                        }
-                        if let Some(prev_text) = prev_node.as_text() {
-                            let mut prev_val = prev_text.borrow().to_string();
-                            if let Some(last) = prev_val.chars().last()
-                                && is_phrasing_content(&prev_node)
-                                && !is_ascii_whitespace(last)
-                                && !is_preserved_unicode_space(last)
-                            {
-                                prev_val.push(' ');
-                                let new_prev = NodeRef::new_text(normalize_text_preserve_nbsp(
-                                    prev_val.as_str(),
-                                ));
-                                prev_node.insert_before(new_prev);
-                                prev_node.detach();
-                            }
-                        }
-                        if let Some(next_text) = next_node.as_text() {
-                            let mut next_val = next_text.borrow().to_string();
-                            if let Some(first) = next_val.chars().next()
-                                && is_phrasing_content(&next_node)
-                                && !is_ascii_whitespace(first)
-                                && !is_preserved_unicode_space(first)
-                            {
-                                next_val.insert(0, ' ');
-                                let new_next = NodeRef::new_text(normalize_text_preserve_nbsp(
-                                    next_val.as_str(),
-                                ));
-                                next_node.insert_before(new_next);
-                                next_node.detach();
-                            }
-                        }
-                    }
-                    (None, Some(next_node)) => {
-                        if is_phrasing_content(&next_node) {
-                            if let Some(next_text) = next_node.as_text() {
-                                let mut next_val = next_text.borrow().to_string();
-                                if let Some(first) = next_val.chars().next()
-                                    && !is_ascii_whitespace(first)
-                                    && !is_preserved_unicode_space(first)
-                                {
-                                    next_val.insert(0, ' ');
-                                    let new_next = NodeRef::new_text(normalize_text_preserve_nbsp(
-                                        next_val.as_str(),
-                                    ));
-                                    next_node.insert_before(new_next);
-                                    next_node.detach();
-                                }
-                            } else {
-                                next_node.insert_before(NodeRef::new_text(" "));
-                            }
-                        }
-                    }
-                    (Some(prev_node), None) if is_phrasing_content(&prev_node) => {
-                        if let Some(prev_text) = prev_node.as_text() {
-                            let mut prev_val = prev_text.borrow().to_string();
-                            if let Some(last) = prev_val.chars().last()
-                                && !is_ascii_whitespace(last)
-                                && !is_preserved_unicode_space(last)
-                            {
-                                prev_val.push(' ');
-                                let new_prev = NodeRef::new_text(normalize_text_preserve_nbsp(
-                                    prev_val.as_str(),
-                                ));
-                                prev_node.insert_before(new_prev);
-                                prev_node.detach();
-                            }
-                        } else {
-                            prev_node.insert_after(NodeRef::new_text(" "));
-                        }
-                    }
-                    _ => {}
-                }
-                n.detach();
-                continue;
-            }
-            if normalized != current {
-                let new_node = NodeRef::new_text(normalized);
-                n.insert_after(new_node);
-                n.detach();
-            }
-        }
-    }
-}
-
 fn get_class_and_id_attr_weight(attr_value: &str) -> i64 {
     let mut weight = 0;
     if NEGATIVE_CLASSES_AND_IDS.is_match(attr_value) {
@@ -1091,182 +734,6 @@ where
     for s in selectors {
         for n in select_descendants(root_node, s).into_iter().rev() {
             func(&n, s);
-        }
-    }
-}
-
-/// Resolve a `<base href>` value against the document URI.  If
-/// `base_path` is empty the document URI is returned unchanged.
-pub fn resolve_base_uri(doc_uri: &str, base_path: &str) -> String {
-    if base_path.is_empty() {
-        return doc_uri.to_string();
-    }
-    if let Ok(parsed_url) = url::Url::parse(doc_uri)
-        && let Ok(base) = parsed_url.join(base_path)
-    {
-        return base.to_string();
-    }
-    base_path.to_string()
-}
-
-/// Convert a potentially-relative URI to an absolute one using the
-/// document URI and an optional `<base href>` path.  Bare hash links
-/// (`#…`) are left as-is when they resolve to the same document.
-pub fn to_absolute_uri(uri: &str, doc_uri: &str, base_path: &str) -> String {
-    // Leave hash links alone if the base_path is empty
-    // or if it not a relative uri
-    let uri = uri.trim();
-    // Normalize legacy Windows drive separators in absolute file URLs.
-    if uri
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:///"))
-        && uri.as_bytes().get(8).is_some_and(u8::is_ascii_alphabetic)
-        && uri.get(9..11) == Some("|/")
-    {
-        return uri.replacen('|', ":", 1);
-    }
-    if let Ok(parsed) = url::Url::parse(uri) {
-        return parsed.into();
-    }
-    if base_path.is_empty() && uri.starts_with('#') {
-        return String::from(uri);
-    }
-    let base_uri = resolve_base_uri(doc_uri, base_path);
-    if base_uri == doc_uri && uri.starts_with('#') {
-        return String::from(uri);
-    }
-
-    if let Ok(parsed_url) = url::Url::parse(base_uri.as_str())
-        && let Ok(parsed_url) = parsed_url.join(uri)
-    {
-        return parsed_url.into();
-    }
-
-    uri.to_string()
-}
-
-/// Resolve each URL in a `srcset` attribute against the document base.
-fn resolve_srcset(srcset: &str, doc_uri: &str, base_path: &str) -> String {
-    let mut output = String::with_capacity(srcset.len());
-    let mut last = 0;
-    for (range, _) in crate::images::candidates(srcset) {
-        output.push_str(&srcset[last..range.start]);
-        last = range.end;
-        output.push_str(&to_absolute_uri(&srcset[range], doc_uri, base_path));
-    }
-    output.push_str(&srcset[last..]);
-    output
-}
-
-/// Rewrite all relative URLs in `<a>`, `<img>`, `<picture>`, `<figure>`,
-/// `<video>`, `<audio>`, and `<source>` elements under `node` to absolute
-/// URLs using `doc_uri` and the optional `<base href>` path.
-///
-/// Special handling for `<a>` links:
-/// * `javascript:` hrefs → the `<a>` is replaced by a `<span>` (attributes
-///   like `id` / `name` are preserved if present).
-/// * Hash links that point to the element's own `id` → same replacement,
-///   because the anchor target is preserved as a `<span id>`.
-/// * All other hrefs (relative or absolute) → resolved normally.
-pub fn replace_relative_urls_with_absolute(node: &NodeRef, doc_uri: &str, base_path: &str) {
-    for link in select_descendants(node, "a") {
-        if let Some(href) = link.attr_value("href") {
-            let replace_link = |link: &NodeRef, preserve_attrs: bool| {
-                let mut child_count = 0usize;
-                let mut single_text_child = false;
-                for child in link.children() {
-                    child_count += 1;
-                    single_text_child = child_count == 1 && child.as_text().is_some();
-                }
-
-                if !preserve_attrs && child_count == 1 && single_text_child {
-                    let text_node = NodeRef::new_text(link.text_contents());
-                    link.insert_before(text_node);
-                    link.detach();
-                    return;
-                }
-
-                let container = new_html_element("span");
-                if preserve_attrs
-                    && let (Some(src), Some(dst)) = (link.as_element(), container.as_element())
-                {
-                    for (attr_name, attr) in src.attributes.borrow().map.clone() {
-                        if attr_name.local.to_string() == "href" {
-                            continue;
-                        }
-                        dst.attributes
-                            .borrow_mut()
-                            .insert(attr_name.local.to_string(), attr.value.clone());
-                    }
-                }
-                while let Some(child) = link.first_child() {
-                    container.append(child);
-                }
-                link.insert_before(container);
-                link.detach();
-            };
-
-            if href.starts_with("javascript:") {
-                // Match Readability.js behavior for javascript: links.
-                let preserve_attrs =
-                    link.attr_value("id").is_some() || link.attr_value("name").is_some();
-                replace_link(&link, preserve_attrs);
-                continue;
-            }
-
-            if href.starts_with('#') {
-                if let Some(id) = link.attr_value("id")
-                    && href == format!("#{}", id)
-                {
-                    replace_link(&link, true);
-                    continue;
-                }
-                let absolute = to_absolute_uri(href.as_str(), doc_uri, base_path);
-                if let Some(e) = link.as_element() {
-                    e.attributes.borrow_mut().insert("href", absolute);
-                }
-                continue;
-            }
-            let absolute = to_absolute_uri(href.as_str(), doc_uri, base_path);
-            if let Some(e) = link.as_element() {
-                e.attributes.borrow_mut().insert("href", absolute);
-            }
-        }
-    }
-
-    for quote in select_descendants(node, "blockquote[cite], q[cite], del[cite], ins[cite]") {
-        if let Some(value) = quote.attr_value("cite").filter(|v| !v.trim().is_empty()) {
-            quote
-                .as_element()
-                .unwrap()
-                .attributes
-                .borrow_mut()
-                .insert("cite", to_absolute_uri(&value, doc_uri, base_path));
-        }
-    }
-    for tag in ["img", "picture", "figure", "video", "audio", "source"] {
-        for media in select_descendants(node, tag) {
-            if let Some(src) = media
-                .attr_value("src")
-                .filter(|s| !s.trim().is_empty() && !s.trim().eq_ignore_ascii_case("null"))
-            {
-                let absolute = to_absolute_uri(src.as_str(), doc_uri, base_path);
-                if let Some(e) = media.as_element() {
-                    e.attributes.borrow_mut().insert("src", absolute);
-                }
-            }
-            if let Some(poster) = media.attr_value("poster") {
-                let absolute = to_absolute_uri(poster.as_str(), doc_uri, base_path);
-                if let Some(e) = media.as_element() {
-                    e.attributes.borrow_mut().insert("poster", absolute);
-                }
-            }
-            if let Some(srcset) = media.attr_value("srcset") {
-                let absolute = resolve_srcset(srcset.as_str(), doc_uri, base_path);
-                if let Some(e) = media.as_element() {
-                    e.attributes.borrow_mut().insert("srcset", absolute);
-                }
-            }
         }
     }
 }

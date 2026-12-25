@@ -294,10 +294,10 @@ pub fn is_safe_to_remove_node(
                     embed_count += 1;
                 }
                 "ul" | "ol" if !is_list => {
-                    list_length += get_normalized_text_content(&child, logger).chars().count();
+                    list_length += get_normalized_text_length(&child, logger);
                 }
                 "h1" | "h2" | "h3" | "h4" | "h5" | "h6" if content_len < 25 => {
-                    heading_length += get_normalized_text_content(&child, logger).chars().count();
+                    heading_length += get_normalized_text_length(&child, logger);
                 }
                 _ => {}
             }

@@ -393,9 +393,7 @@ impl<'a> ContentParser<'a> {
             let Some(attempt) = self.parse_once(&document) else {
                 break;
             };
-            let length = get_normalized_text_content(&attempt.content, logger)
-                .chars()
-                .count();
+            let length = get_normalized_text_length(&attempt.content, logger);
             if self.options.debug && cfg!(debug_assertions) {
                 eprintln!(
                     "readable-rs: {length} characters (strip_unlikelys={}, weight_classes={}, clean_conditionally={})",
