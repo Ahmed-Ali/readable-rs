@@ -207,7 +207,7 @@ impl<'a> ContentParser<'a> {
             if spacer
                 || next_element(br.next_sibling()).is_some_and(|n| n.element_name() == Some("p"))
             {
-                br.detach();
+                remove_spacing_node(br);
             }
         });
 

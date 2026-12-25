@@ -295,6 +295,33 @@ fn remove_spacer_breaks_without_losing_anchors_or_inline_breaks() {
 }
 
 #[test]
+fn preserve_break_target_before_a_paragraph_with_its_own_id() {
+    let doc = read(&format!(
+        "<article><br id='jump'>  <p id='first'>{}</p><p><a href='#jump'>Jump back</a></p></article>",
+        PROSE.repeat(5)
+    )).content.unwrap();
+    assert_eq!(doc.select("#jump").unwrap().count(), 1);
+    assert!(doc.select_first("#jump + p#first").is_ok());
+    assert!(doc.select_first("a[href='#jump']").is_ok());
+    assert!(doc.select_first("br").is_err());
+}
+
+#[test]
+fn preserve_break_targets_when_collapsing_or_trimming_spacing() {
+    let doc = in_article(
+        "<div><br id='leading'><p>Start</p></div><p><br id='spacer'></p>\
+         <br id='a'><br id='b'>Next<p>End</p>",
+    );
+    let ids: Vec<_> = doc
+        .select("#leading, #spacer, #a, #b")
+        .unwrap()
+        .map(|n| n.as_node().attr_value("id").unwrap())
+        .collect();
+    assert_eq!(ids, ["leading", "spacer", "a", "b"]);
+    assert!(doc.select_first("br").is_err());
+}
+
+#[test]
 fn recover_lazy_figures_next_to_the_prose() {
     let doc = read(&format!(
         "<article><div class='content'><p>{0}</p><p>{0}</p></div><figure><img data-src='/diagram'><figcaption>Diagram</figcaption></figure></article>",

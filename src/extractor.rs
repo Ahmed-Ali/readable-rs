@@ -28,9 +28,9 @@ mod extractor_utils {
     use crate::parser::{NodeExt, NodeRef, new_html_element};
     use crate::utils::{
         get_next_node, get_normalized_text_content, is_phrasing_content, is_whitespace_node,
-        next_element, normalize_text, remove_comment_nodes, remove_tags_with_selector,
-        rename_tags_with_selector, select_descendants, test_any_node_by_selector, text_similarity,
-        unescape_html_entities, word_count,
+        next_element, normalize_text, remove_comment_nodes, remove_spacing_node,
+        remove_tags_with_selector, rename_tags_with_selector, select_descendants,
+        test_any_node_by_selector, text_similarity, unescape_html_entities, word_count,
     };
     use regex::Regex;
     use serde_json::Value;
@@ -282,7 +282,7 @@ mod extractor_utils {
                     if n.element_name() == Some("br") {
                         replaced = true;
                         let br_sib = n.next_sibling();
-                        n.detach();
+                        remove_spacing_node(&n);
                         next = br_sib;
                     } else {
                         break;
@@ -298,7 +298,7 @@ mod extractor_utils {
             if replaced {
                 let p_element = new_html_element("p");
                 br_node.insert_after(p_element.clone());
-                br_node.detach();
+                remove_spacing_node(br_node);
                 next = p_element.next_sibling();
                 while next.is_some() {
                     let next_unwraped = next.clone().unwrap();
@@ -326,7 +326,7 @@ mod extractor_utils {
                 while p_element.last_child().is_some()
                     && is_whitespace_node(&p_element.last_child().unwrap())
                 {
-                    p_element.last_child().unwrap().detach();
+                    remove_spacing_node(&p_element.last_child().unwrap());
                 }
                 if let Some(parent) = p_element.parent()
                     && parent.element_name() == Some("p")

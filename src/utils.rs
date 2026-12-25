@@ -394,6 +394,24 @@ pub fn is_whitespace_node(node: &NodeRef) -> bool {
         || node.element_name() == Some("br")
 }
 
+/// Drop layout whitespace while retaining a break's fragment target in place.
+/// Moving the ID onto adjacent content could overwrite another target.
+pub fn remove_spacing_node(node: &NodeRef) {
+    if node.element_name() == Some("br")
+        && let Some(id) = node.attr_value("id").filter(|id| !id.is_empty())
+    {
+        let target = new_html_element("a");
+        target
+            .as_element()
+            .unwrap()
+            .attributes
+            .borrow_mut()
+            .insert("id", id);
+        node.insert_before(target);
+    }
+    node.detach();
+}
+
 /// Media may carry the entire meaning of a paragraph or figure.
 pub fn has_media(node: &NodeRef) -> bool {
     node.select_first("img[src], img[srcset], picture source[srcset], iframe, video, audio, object, embed, svg, math").is_ok()
@@ -421,7 +439,7 @@ pub fn is_empty_node(node: &NodeRef) -> bool {
     }
     node.text_contents().trim().is_empty()
         && !has_media(node)
-        && node.select_first("td, th").is_err()
+        && node.select_first("td, th, a[id]:empty").is_err()
 }
 
 /// Return `true` if `node` is [phrasing content](https://html.spec.whatwg.org/multipage/dom.html#phrasing-content)

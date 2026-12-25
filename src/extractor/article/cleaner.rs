@@ -186,14 +186,14 @@ fn process_div_node(
 
             while let Some(first) = p.first_child() {
                 if is_whitespace_node(&first) {
-                    first.detach();
+                    remove_spacing_node(&first);
                 } else {
                     break;
                 }
             }
             while let Some(last) = p.last_child() {
                 if is_whitespace_node(&last) {
-                    last.detach();
+                    remove_spacing_node(&last);
                 } else {
                     break;
                 }
