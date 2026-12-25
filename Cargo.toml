@@ -1,6 +1,6 @@
 [package]
 name = "readable-rs"
-version = "0.2.5"
+version = "0.3.1"
 edition = "2024"
 license = "Apache-2.0"
 description = "A native Rust port of Mozilla's Readability algorithm for extracting readable content from HTML pages"
@@ -9,7 +9,7 @@ repository = "https://github.com/Ahmed-Ali/readable-rs"
 documentation = "https://docs.rs/readable-rs"
 keywords = ["html", "readability", "extraction", "mozilla", "arc90"]
 categories = ["text-processing", "web-programming", "parsing"]
-exclude = ["test_textures/", "Tasks.md", "licenserc.toml"]
+exclude = [".artifacts/", "scripts/", "test_textures/", "Tasks.md", "licenserc.toml"]
 
 [dependencies]
 regex = "1"

@@ -8,8 +8,10 @@ The crate uses Mozilla’s scoring and retry strategy, with additional handling 
 
 ```toml
 [dependencies]
-readable-rs = "0.2.5"
+readable-rs = "0.3.1"
 ```
+
+Upgrading from 0.2.x? See the [changelog](CHANGELOG.md) for the `NodeScoreStore` threading change and extraction behavior updates.
 
 ## Usage
 
@@ -114,6 +116,19 @@ println!("Winning pass {:?}, confidence {:?}", report.selected_attempt, report.c
 `extract_with_diagnostics` returns the same product as `extract` plus an owned report. It works in release builds independently of the debug flag. Each attempt records its settings, scores, selected container, fallback use and assembly decisions. Candidate and rejection samples are capped at 16 each. Element IDs can contain sensitive information. Confidence summarizes the available evidence and is not a calibrated probability.
 
 The DOM and score store use reference-counted node identities and remain single-threaded. The report contains no DOM references and can cross thread boundaries. Run `cargo bench --bench extraction` to measure large articles, deeply nested content and short pages that require retries.
+
+## Releasing
+
+From a checkout of this repository, update the version in `Cargo.toml`, `Cargo.lock` and the installation example. Add a matching `## X.Y.Z` section to `CHANGELOG.md` and commit the changes on `main`. The script uses a clean copy of the current commit and ignores uncommitted files.
+
+```sh
+python3 scripts/release.py --dry-run
+python3 scripts/release.py --publish
+```
+
+The default dry run checks formatting, Clippy, tests, documentation and Cargo packaging. Publishing also requires `curl`, GitHub CLI authentication (`gh auth login`), Git push access and crates.io credentials (`cargo login` or `CARGO_REGISTRY_TOKEN`).
+
+`--publish` pushes **all pending commits on main** and the annotated version tag together to `origin`, publishes the crate, then creates the GitHub release using that version’s changelog entry. If publication stops partway through, rerun on the same commit. The script checks existing tags and verifies the archive checksum before skipping an existing upload. A yanked version cannot be reused.
 
 ## License
 
