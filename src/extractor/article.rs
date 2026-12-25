@@ -7,6 +7,9 @@ mod scorer;
 mod sections;
 mod utils;
 
+use crate::diagnostics::{
+    AttemptOutcome, Candidate, ExtractionAttempt, ExtractionDiagnostics, Rejection,
+};
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
 use crate::media::{fix_lazy_images, has_usable_media, is_possibly_useful_video_node};
@@ -265,7 +268,11 @@ impl<'a> ContentParser<'a> {
         }
     }
 
-    fn parse_once(&self, document: &NodeRef) -> Option<ContentData> {
+    fn parse_once(
+        &self,
+        document: &NodeRef,
+        mut trace: Option<&mut ExtractionAttempt>,
+    ) -> Option<ContentData> {
         let logger = self.logger;
         let mut by_line = self.initial_by_line.clone();
         let mut score_store = NodeScoreStore::default();
@@ -276,8 +283,14 @@ impl<'a> ContentParser<'a> {
             &self.article_title,
             logger,
         );
+        if let Some(t) = trace.as_deref_mut() {
+            t.scoring_elements = elements.len();
+        }
         let limit = usize::from(self.options.max_elements_to_parse);
         if limit != 0 && elements.len() > limit {
+            if let Some(t) = trace {
+                t.outcome = AttemptOutcome::ScoringLimit;
+            }
             if self.options.debug && cfg!(debug_assertions) {
                 eprintln!(
                     "readable-rs: skipping {} scoring candidates (limit {limit})",
@@ -296,9 +309,27 @@ impl<'a> ContentParser<'a> {
             body.as_node(),
             logger,
         );
-        let joined = sections::join_sections(&result.top_candidate, &score_store, logger);
+        if let Some(t) = trace.as_deref_mut() {
+            t.candidates = result
+                .ranked
+                .iter()
+                .take(16)
+                .map(|n| Candidate::new(n, &score_store))
+                .collect();
+            t.body_fallback = result.had_to_create_top_candidate_node;
+        }
+        let joined = sections::join_sections(
+            &result.top_candidate,
+            &score_store,
+            logger,
+            trace.as_deref_mut(),
+        );
         let grouped = joined.is_some();
         let top = joined.unwrap_or(result.top_candidate);
+        if let Some(t) = trace.as_deref_mut() {
+            t.selected = Some(Candidate::new(&top, &score_store));
+            t.joined_sections = grouped;
+        }
         if self.options.debug && cfg!(debug_assertions) {
             eprintln!(
                 "readable-rs: selected <{}> from {} scoring elements (body fallback={})",
@@ -318,6 +349,9 @@ impl<'a> ContentParser<'a> {
         let targets = LazyCell::new(|| sections::local_targets(&top));
         for (i, sibling) in siblings.into_iter().enumerate() {
             if grouped && sibling != top {
+                if let Some(t) = trace.as_deref_mut() {
+                    t.reject(&sibling, &score_store, Rejection::Boundary);
+                }
                 continue;
             }
             let footnote = sections::is_footnote(&sibling)
@@ -339,6 +373,16 @@ impl<'a> ContentParser<'a> {
                 } else {
                     content.append(sibling.clone_and_rename_element("div"));
                 }
+            } else if let Some(t) = trace.as_deref_mut() {
+                t.reject(
+                    &sibling,
+                    &score_store,
+                    if footnote {
+                        Rejection::UnlinkedNote
+                    } else {
+                        Rejection::WeakSibling
+                    },
+                );
             }
         }
 
@@ -377,7 +421,7 @@ impl<'a> ContentParser<'a> {
         true
     }
 
-    fn parse(&mut self) -> Option<ContentData> {
+    fn parse(&mut self, mut report: Option<&mut ExtractionDiagnostics>) -> Option<ContentData> {
         let logger = self.logger;
         start_span!(logger, PARSE_CONTENT);
         // Cleaning moves and detaches nodes. Each retry needs a fresh prepared
@@ -390,7 +434,11 @@ impl<'a> ContentParser<'a> {
         let mut best = None;
         let mut best_length = 0;
         loop {
-            let Some(attempt) = self.parse_once(&document) else {
+            let trace = report.as_deref_mut().map(|r| {
+                r.attempts.push(ExtractionAttempt::new(&self.options));
+                r.attempts.last_mut().unwrap()
+            });
+            let Some(attempt) = self.parse_once(&document, trace) else {
                 break;
             };
             let length = get_normalized_text_length(&attempt.content, logger);
@@ -404,7 +452,23 @@ impl<'a> ContentParser<'a> {
             }
             // Keep the stricter result on ties. A threshold of zero still
             // requires meaningful content.
-            if length > best_length || (best.is_none() && has_usable_media(&attempt.content)) {
+            let meaningful = length > 0 || has_usable_media(&attempt.content);
+            let improved = length > best_length || (best.is_none() && meaningful);
+            if let Some(r) = report.as_deref_mut() {
+                let t = r.attempts.last_mut().unwrap();
+                t.characters = length;
+                t.outcome = if !meaningful {
+                    AttemptOutcome::Empty
+                } else if length < self.options.char_threshold as usize {
+                    AttemptOutcome::BelowThreshold
+                } else {
+                    AttemptOutcome::Accepted
+                };
+                if improved {
+                    r.selected_attempt = Some(r.attempts.len() - 1);
+                }
+            }
+            if improved {
                 best_length = length;
                 best = Some(attempt);
             }
@@ -427,8 +491,9 @@ pub fn get_content(
     article_title: String,
     initial_by_line: Option<String>,
     logger: &PerfLogger,
+    report: Option<&mut ExtractionDiagnostics>,
 ) -> Option<ContentData> {
-    ContentParser::new(document, article_title, options, initial_by_line, logger).parse()
+    ContentParser::new(document, article_title, options, initial_by_line, logger).parse(report)
 }
 
 #[cfg(test)]
@@ -447,7 +512,7 @@ mod tests {
         let logger = new_logger();
         let options = ExtractOptions::default();
         let mut parser = ContentParser::new(doc, "title".to_string(), options, None, &logger);
-        let res = catch_unwind(AssertUnwindSafe(|| parser.parse()));
+        let res = catch_unwind(AssertUnwindSafe(|| parser.parse(None)));
         assert!(res.is_ok());
     }
 
@@ -460,7 +525,7 @@ mod tests {
             ..Default::default()
         };
         let mut parser = ContentParser::new(doc, "title".to_string(), options, None, &logger);
-        let res = catch_unwind(AssertUnwindSafe(|| parser.parse()));
+        let res = catch_unwind(AssertUnwindSafe(|| parser.parse(None)));
         assert!(res.is_ok());
     }
 }

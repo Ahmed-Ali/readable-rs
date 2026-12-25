@@ -18,7 +18,7 @@
 //!
 //! ## Module layout
 //!
-//! * **Top level** – [`extract`] is the single entry-point.  [`Product`] and
+//! * **Top level** – [`extract`] and [`extract_with_diagnostics`] extract articles. [`Product`] and
 //!   [`ExtractOptions`] are the main public types.
 //! * [`parser`] – thin wrappers around the underlying HTML parser ([`parser::NodeRef`],
 //!   [`parser::parse_html`]).
@@ -37,6 +37,7 @@ macro_rules! d {
 
 #[macro_use]
 mod logging;
+pub mod diagnostics;
 mod extractor;
 
 mod images;
@@ -122,5 +123,27 @@ pub mod parser {
 /// ```
 pub fn extract(html_str: &str, doc_uri: &str, options: ExtractOptions) -> Product {
     let processor = extractor::Extractor::new(html_str, doc_uri.to_string(), options);
-    processor.extract()
+    processor.extract(None)
+}
+
+/// Extract the same product as [extract] and also collect bounded, owned
+/// [diagnostics] in debug or release builds. IDs may contain sensitive data.
+///
+/// # Examples
+///
+///     use readable_rs::{extract_with_diagnostics, ExtractOptions};
+///     let (product, report) = extract_with_diagnostics(
+///         "<article><p>Short story.</p></article>", "https://example.org/", ExtractOptions::default()
+///     );
+///     assert!(product.content.is_some());
+///     assert_eq!(report.selected_attempt, Some(0));
+pub fn extract_with_diagnostics(
+    html_str: &str,
+    doc_uri: &str,
+    options: ExtractOptions,
+) -> (Product, diagnostics::ExtractionDiagnostics) {
+    let mut report = diagnostics::ExtractionDiagnostics::default();
+    let product =
+        extractor::Extractor::new(html_str, doc_uri.to_owned(), options).extract(Some(&mut report));
+    (product, report)
 }

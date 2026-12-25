@@ -40,6 +40,10 @@ if let Some(content) = &product.content {
 
 The extractor reads page metadata, recovers image fallbacks, removes scripts and clutter, and scores candidate containers by text length, punctuation, class names, and link density. Inside an article or section it can keep adjacent supporting material such as code blocks, captioned figures, data tables, and notes together with their headings and explanatory paragraphs. It also follows local links from the winning block to sibling `aside[role="doc-footnote"]` elements within that article or section.
 
+A single visible H1 can supply a subtitle when it extends the metadata title after a colon or long dash. Ambiguous headings and known site-name suffixes leave the original title intact. Short Chinese, Japanese and Korean sentences can contribute to scoring when they contain at least ten script characters and end with full-width sentence punctuation.
+
+The parser can join two or more headed sibling sections inside the same `main`, `article` or `section`. It looks for low link density and substantive prose or a supporting code sample, captioned figure or data table. It skips labeled ads and signup prompts, respects navigation and independent article boundaries, and checks endnote links across the selected sections. This heuristic targets structured articles. It does not combine arbitrary cards or fetch additional pages.
+
 When a pass falls below `char_threshold` (default 500), extraction retries with progressively relaxed options. Each pass has its own DOM and scores. The longest meaningful result wins if no pass reaches the threshold. A cleaned media-only page can succeed. If cleanup leaves nothing, `content` is `None` and the product retains the available metadata.
 
 Sanitize untrusted output before rendering it. Extraction preserves some original attributes and recognized media embeds.
@@ -67,6 +71,49 @@ All options live on [`ExtractOptions`](https://docs.rs/readable-rs/latest/readab
 | `debug` | false | Print stage timings and candidate and retry details to stderr in debug builds |
 
 The scoring limit applies after HTML parsing and cleanup. EPUB mode leaves asset downloading, packaging, and final validation to the caller. Inspect the winning pass with `product.score_store.readability_score(&node)` and `product.score_store.is_data_table(&node)`.
+
+## Responsive images
+
+The default output keeps responsive markup. To choose a single source after extraction, leave `ready_for_epub` off and call `select_image_sources` on the returned DOM. The helper modifies that DOM in place and never downloads files.
+
+```rust
+use readable_rs::{extract, select_image_sources, ExtractOptions, ImageSelection};
+
+let html = "<article><img srcset='small.jpg 400w, large.jpg 1200w'></article>";
+let page = extract(html, "https://example.org/", ExtractOptions::default());
+if let Some(content) = &page.content {
+    select_image_sources(content, ImageSelection::FitWidth(800));
+}
+```
+
+| Selection | Behavior |
+|---|---|
+| `Browser` | Leave the DOM unchanged |
+| `Static` | Prefer the fallback `src`, then the first valid candidate. EPUB mode uses this policy |
+| `HighestQuality` | Choose the largest declared width, or the highest density if only densities are available |
+| `FitWidth(px)` | Choose the largest width within the limit, or the smallest if all exceed it. Density-only sets use the highest density |
+
+Selection prefers the image’s own source set. Without one, it can use the first unconditional picture source. It does not evaluate media queries or test format support.
+
+## Inspecting extraction
+
+```rust
+use readable_rs::{extract_with_diagnostics, ExtractOptions};
+
+let (_, report) = extract_with_diagnostics(
+    "<article><p>A short update.</p></article>",
+    "https://example.org/",
+    ExtractOptions::default(),
+);
+for pass in &report.attempts {
+    println!("{:?} ({} characters)", pass.outcome, pass.characters);
+}
+println!("Winning pass {:?}, confidence {:?}", report.selected_attempt, report.confidence());
+```
+
+`extract_with_diagnostics` returns the same product as `extract` plus an owned report. It works in release builds independently of the debug flag. Each attempt records its settings, scores, selected container, fallback use and assembly decisions. Candidate and rejection samples are capped at 16 each. Element IDs can contain sensitive information. Confidence summarizes the available evidence and is not a calibrated probability.
+
+The DOM and score store use reference-counted node identities and remain single-threaded. The report contains no DOM references and can cross thread boundaries. Run `cargo bench --bench extraction` to measure large articles, deeply nested content and short pages that require retries.
 
 ## License
 

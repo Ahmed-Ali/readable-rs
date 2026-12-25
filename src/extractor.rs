@@ -658,7 +658,7 @@ impl Extractor<'_> {
         }
     }
 
-    pub fn extract(self) -> Product {
+    pub fn extract(self, report: Option<&mut diagnostics::ExtractionDiagnostics>) -> Product {
         let logger = &self.logger;
         start_span!(logger, EXTRACT);
         let document = parse_html(self.html);
@@ -697,6 +697,7 @@ impl Extractor<'_> {
             article_title,
             initial_by_line,
             logger,
+            report,
         ) {
             if product.excerpt.trim().is_empty()
                 && let Ok(p) = data.content.select_first("p")

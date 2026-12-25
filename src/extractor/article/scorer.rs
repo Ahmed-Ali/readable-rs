@@ -14,6 +14,7 @@ use utils::*;
 pub struct ScoringResult {
     /// The DOM node that scored highest as an article-content container.
     pub top_candidate: NodeRef,
+    pub ranked: Vec<NodeRef>,
     /// `true` when no real candidate was found and a synthetic `<div>` was
     /// created to hold the body's children as a last resort.
     pub had_to_create_top_candidate_node: bool,
@@ -256,6 +257,7 @@ pub fn score_elements(
     end_span!(logger, CONTENT_SCORING);
     ScoringResult {
         top_candidate: tc,
+        ranked: top_candidates,
         had_to_create_top_candidate_node,
     }
 }

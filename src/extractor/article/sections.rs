@@ -3,7 +3,9 @@
 
 //! Keep contiguous supporting material next to a high-scoring prose block.
 
+use crate::diagnostics::{ExtractionAttempt, Rejection};
 use crate::logging::logger::PerfLogger;
+use crate::node_ext::NodeScoreStore;
 use crate::parser::{NodeExt, NodeRef};
 use crate::utils::{
     NEGATIVE_CLASSES_AND_IDS, UNLIKELY_ROLES, get_link_density, has_media, match_string_for_node,
@@ -149,11 +151,17 @@ fn classify(node: &NodeRef, logger: &PerfLogger) -> Block {
         return Block::Notes;
     }
     let label = match_string_for_node(node).to_ascii_lowercase();
+    if matches!(node.element_name(), Some("nav" | "article" | "footer"))
+        || label
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|t| matches!(t, "discussion" | "discussions" | "reviews"))
+    {
+        return Block::Boundary;
+    }
     if is_interruption(&label) {
         return Block::Interruption;
     }
-    if matches!(node.element_name(), Some("nav" | "article" | "footer"))
-        || NEGATIVE_CLASSES_AND_IDS.is_match(&label)
+    if NEGATIVE_CLASSES_AND_IDS.is_match(&label)
         || node
             .attr_value("role")
             .is_some_and(|r| UNLIKELY_ROLES.contains(r.as_str()))
@@ -193,57 +201,16 @@ fn classify(node: &NodeRef, logger: &PerfLogger) -> Block {
 /// attributes and source order. Never climb out of an independent article.
 pub(super) fn join_sections(
     top: &NodeRef,
-    store: &crate::node_ext::NodeScoreStore,
+    store: &NodeScoreStore,
     logger: &PerfLogger,
+    mut trace: Option<&mut ExtractionAttempt>,
 ) -> Option<NodeRef> {
-    use crate::node_ext::NodeScoreExt;
     let mut child = None;
     for scope in std::iter::once(top.clone()).chain(top.ancestors()) {
-        if matches!(scope.element_name(), Some("main" | "article" | "section")) {
-            let nodes = scope.element_children();
-            if nodes
-                .iter()
-                .filter(|n| n.element_name() == Some("section"))
-                .take(2)
-                .count()
-                == 2
-            {
-                let blocks: Vec<_> = nodes.iter().map(|n| classify(n, logger)).collect();
-                let chapters = || (0..nodes.len()).filter(|&i| blocks[i] == Block::Chapter);
-                let score = |i: usize| nodes[i].readability_score(store).unwrap_or_default();
-                let seed = match &child {
-                    Some(node) => chapters().find(|&i| &nodes[i] == node),
-                    None => chapters().max_by(|&i, &j| score(i).total_cmp(&score(j))),
-                };
-                if let Some(seed) = seed {
-                    let start = blocks[..seed]
-                        .iter()
-                        .rposition(|b| *b == Block::Boundary)
-                        .map_or(0, |i| i + 1);
-                    let end = (seed + 1..nodes.len())
-                        .find(|&i| blocks[i] == Block::Boundary)
-                        .unwrap_or(nodes.len());
-                    let range = start..end;
-                    if chapters().filter(|i| range.contains(i)).count() >= 2 {
-                        let targets = std::cell::LazyCell::new(|| {
-                            range
-                                .clone()
-                                .filter(|&i| matches!(blocks[i], Block::Chapter | Block::Support))
-                                .flat_map(|i| local_targets(&nodes[i]))
-                                .collect::<HashSet<_>>()
-                        });
-                        for (i, node) in nodes.iter().enumerate() {
-                            if !range.contains(&i)
-                                || blocks[i] == Block::Interruption
-                                || (blocks[i] == Block::Notes && !references_note(node, &targets))
-                            {
-                                node.detach();
-                            }
-                        }
-                        return Some(scope);
-                    }
-                }
-            }
+        if matches!(scope.element_name(), Some("main" | "article" | "section"))
+            && join_in_scope(&scope, child.as_ref(), store, logger, trace.as_deref_mut()).is_some()
+        {
+            return Some(scope);
         }
         if matches!(scope.element_name(), Some("article" | "main" | "body")) {
             break;
@@ -251,6 +218,60 @@ pub(super) fn join_sections(
         child = Some(scope);
     }
     None
+}
+
+fn join_in_scope(
+    scope: &NodeRef,
+    child: Option<&NodeRef>,
+    store: &NodeScoreStore,
+    logger: &PerfLogger,
+    mut trace: Option<&mut ExtractionAttempt>,
+) -> Option<()> {
+    let nodes = scope.element_children();
+    nodes
+        .iter()
+        .filter(|n| n.element_name() == Some("section"))
+        .nth(1)?;
+    let blocks: Vec<_> = nodes.iter().map(|n| classify(n, logger)).collect();
+    let chapters = || (0..nodes.len()).filter(|&i| blocks[i] == Block::Chapter);
+    let score = |i: usize| store.readability_score(&nodes[i]).unwrap_or_default();
+    let seed = match child {
+        Some(node) => chapters().find(|&i| &nodes[i] == node),
+        None => chapters().max_by(|&i, &j| score(i).total_cmp(&score(j))),
+    }?;
+    let start = blocks[..seed]
+        .iter()
+        .rposition(|b| *b == Block::Boundary)
+        .map_or(0, |i| i + 1);
+    let end = (seed + 1..nodes.len())
+        .find(|&i| blocks[i] == Block::Boundary)
+        .unwrap_or(nodes.len());
+    let range = start..end;
+    // Require a second qualifying chapter within the same boundaries.
+    chapters().filter(|i| range.contains(i)).nth(1)?;
+    let targets = std::cell::LazyCell::new(|| {
+        range
+            .clone()
+            .filter(|&i| matches!(blocks[i], Block::Chapter | Block::Support))
+            .flat_map(|i| local_targets(&nodes[i]))
+            .collect::<HashSet<_>>()
+    });
+    for (i, node) in nodes.iter().enumerate() {
+        let why = if !range.contains(&i) {
+            Rejection::Boundary
+        } else if blocks[i] == Block::Interruption {
+            Rejection::Interruption
+        } else if blocks[i] == Block::Notes && !references_note(node, &targets) {
+            Rejection::UnlinkedNote
+        } else {
+            continue;
+        };
+        if let Some(t) = trace.as_deref_mut() {
+            t.reject(node, store, why);
+        }
+        node.detach();
+    }
+    Some(())
 }
 
 pub(super) fn references_note(node: &NodeRef, targets: &HashSet<String>) -> bool {
