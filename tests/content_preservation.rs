@@ -428,3 +428,19 @@ fn the_returned_scores_belong_to_the_selected_short_article() {
             .is_none()
     );
 }
+
+#[test]
+fn preserve_image_microdata_without_retaining_document_directives() {
+    let doc = in_article(
+        "<figure itemscope><img src='diagram.svg'><meta itemprop='width' content='315'><meta itemprop='height' content='240'><meta http-equiv='refresh' itemprop='url' content='0'><figcaption>Dimensions</figcaption></figure>",
+    );
+    assert!(
+        doc.select_first("figure meta[itemprop=width][content='315']")
+            .is_ok()
+    );
+    assert!(
+        doc.select_first("figure meta[itemprop=height][content='240']")
+            .is_ok()
+    );
+    assert!(doc.select_first("[http-equiv]").is_err());
+}

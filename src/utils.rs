@@ -422,6 +422,15 @@ pub fn is_empty_node(node: &NodeRef) -> bool {
     let Some(name) = node.element_name() else {
         return false;
     };
+    // Body microdata describes the surrounding entity. Never retain document
+    // directives such as refresh as a side effect of keeping these properties.
+    if name == "meta" {
+        return node.attr_value("itemprop").is_none()
+            || node.attr_value("content").is_none()
+            || node.attr_value("http-equiv").is_some()
+            || node.attr_value("charset").is_some()
+            || node.attr_value("name").is_some();
+    }
     if SELF_CLOSING_TAGS.contains(name)
         || matches!(
             name,

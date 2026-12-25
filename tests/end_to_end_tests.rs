@@ -8,6 +8,7 @@ mod tests {
     use readable_rs::*;
     use serde::{Deserialize, Serialize};
 
+    use std::collections::HashSet;
     use std::fs::File;
     use std::io::Read;
     use std::path::Path;
@@ -43,7 +44,7 @@ mod tests {
     // The prose comparison ignores whitespace-only subtrees. Compare media and
     // table structure independently, including elements inside textless wrappers.
     fn content_structure(root: &NodeRef, expected: bool) -> Vec<(String, Vec<Option<String>>)> {
-        root.select("img, picture, picture > source, iframe, video, video > source, audio[src], audio > source, object, embed, svg, math, figure, figcaption, table, tr, td, th, hr, br")
+        root.select("img, picture, picture > source, iframe, video, video > source, audio[src], audio > source, object, embed, svg, math, figure, figcaption, table, caption, tr, td, th, hr, br, meta[itemprop][content]")
             .unwrap()
             // Some references include empty placeholders after a widget was removed.
             .filter(|e| e.as_node().element_name() != Some("figure") || e.as_node().first_element_child().is_some() || !e.text_contents().trim().is_empty())
@@ -56,7 +57,8 @@ mod tests {
                     "iframe" | "audio" | "embed" => &["src"],
                     "video" => &["src", "poster"],
                     "object" => &["data"],
-                    "td" | "th" => &["rowspan", "colspan"],
+                    "td" | "th" => &["rowspan", "colspan", "scope", "headers", "id"],
+                    "meta" => &["itemprop", "content"],
                     "br" | "hr" => &["id"],
                     _ => &[],
                 };
@@ -70,6 +72,47 @@ mod tests {
                     }
                 }).collect();
                 (tag.to_owned(), values)
+            })
+            .collect()
+    }
+
+    // Reference pages may already have broken links. Require every working
+    // local destination in the reference to survive in the result.
+    fn linked_targets(root: &NodeRef) -> HashSet<String> {
+        let ids: HashSet<_> = root
+            .select("[id], a[name]")
+            .unwrap()
+            .flat_map(|n| [n.as_node().attr_value("id"), n.as_node().attr_value("name")])
+            .flatten()
+            .collect();
+        root.select("a[href^='#']")
+            .unwrap()
+            .filter_map(|n| {
+                let href = n.as_node().attr_value("href")?;
+                let id = href.strip_prefix('#')?;
+                (!id.is_empty()
+                    && ids.contains(id)
+                    && n.as_node().attr_value("id").as_deref() != Some(id))
+                .then(|| id.to_owned())
+            })
+            .collect()
+    }
+
+    fn figure_contents(root: &NodeRef) -> Vec<(String, usize)> {
+        root.select("figure")
+            .unwrap()
+            .filter_map(|f| {
+                let caption = f.as_node().select_first("figcaption").ok()?;
+                let images = f.as_node().select("img, svg, video").unwrap().count();
+                // Indentation between the caption and a separate credit varies.
+                let text = caption
+                    .as_node()
+                    .descendants()
+                    .filter_map(|n| n.as_text().map(|t| collapse_whitespace(&t.borrow())))
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                Some((text, images))
             })
             .collect()
     }
@@ -213,6 +256,14 @@ mod tests {
 
         let e_root = document_root(&e_norm);
         let a_root = document_root(&a_norm);
+        let expected_links = linked_targets(&e_root);
+        let actual_links = linked_targets(&a_root);
+        assert!(
+            expected_links.is_subset(&actual_links),
+            "Lost link targets {:?}",
+            expected_links.difference(&actual_links).collect::<Vec<_>>()
+        );
+        assert_eq!(figure_contents(&e_root), figure_contents(&a_root));
         // Indentation and blank lines in code are significant, even when
         // highlighting splits the source into individual spans.
         let code_blocks = |root: &NodeRef| {
