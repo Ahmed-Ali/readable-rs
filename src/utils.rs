@@ -85,7 +85,7 @@ pub static B64_DATA_URL: LazyLock<Regex> =
 pub static SRCSET_URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(\S+)(\s+[\d.]+[xw])?(\s*(?:,|$))").unwrap());
 pub static COMMA_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\u002C|\u060C|\uFE50|\uFE10|\uFE11|\u2E41|\u2E34|\u2E32|\uFF0C").unwrap()
+    Regex::new(r"\u002C|\u060C|\uFE50|\uFE10|\uFE11|\u2E41|\u2E34|\u2E32|\u3001|\uFF0C").unwrap()
 });
 pub static UNESCAPE_NAMED_ENTITIES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&(?:quot|amp|apos|lt|gt);").unwrap());
@@ -97,7 +97,8 @@ pub static SRCSET_EXTENSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp|avif)\s+\d").unwrap());
 pub static SRC_EXTENSION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^\s*\S+\.(jpg|jpeg|png|webp|avif)\S*\s*$").unwrap());
-pub static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.( |$)").unwrap());
+pub static SENTENCE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[.。！？؟।]( |$)").unwrap());
 pub static CDATA_STRIP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!\[CDATA\[|\]\]>").unwrap());
 pub static UNLIKELY_ROLES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {

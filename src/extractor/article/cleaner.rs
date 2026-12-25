@@ -102,6 +102,19 @@ pub fn clean(
         );
 
         if should_remove_title_header && header_duplicates_title(&unwrapped_node, article_title) {
+            // Keep an in-page destination when moving the title into metadata.
+            if let Some(id) = unwrapped_node.attr_value("id")
+                && super::sections::local_targets(doc_node).contains(&id)
+            {
+                let anchor = new_html_element("a");
+                anchor
+                    .as_element()
+                    .unwrap()
+                    .attributes
+                    .borrow_mut()
+                    .insert("id", id);
+                unwrapped_node.insert_before(anchor);
+            }
             node = remove_and_get_next(&unwrapped_node);
             should_remove_title_header = false;
             add_point_to_span_str!(
@@ -233,4 +246,61 @@ fn process_div_node(
     }
 
     result_node
+}
+
+/// A single visible H1 can supply a subtitle missing from social metadata.
+/// Keep the metadata when there are competing headings or a site-name suffix.
+pub(crate) fn reconcile_title(doc: &NodeRef, title: String, site: &str) -> String {
+    if title.trim().is_empty() {
+        return title;
+    }
+    let mut headings = doc.select("h1").unwrap().filter(|h| {
+        std::iter::once(h.as_node().clone())
+            .chain(h.as_node().ancestors())
+            .all(|n| {
+                !is_probably_hidden(&n)
+                    && !matches!(
+                        n.element_name(),
+                        Some("nav" | "aside" | "footer" | "template")
+                    )
+                    && !n
+                        .attr_value("role")
+                        .is_some_and(|r| UNLIKELY_ROLES.contains(r.as_str()))
+            })
+    });
+    let Some(h) = headings.next() else {
+        return title;
+    };
+    if headings.next().is_some()
+        || h.as_node().descendants().any(|n| {
+            is_probably_hidden(&n)
+                || matches!(n.element_name(), Some("script" | "style" | "template"))
+        })
+    {
+        return title;
+    }
+    let heading = h
+        .text_contents()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let prefix = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let site = site.trim().to_lowercase();
+    if heading.chars().count() <= 180
+        && prefix != site
+        && let Some(rest) = heading.to_lowercase().strip_prefix(&prefix)
+        && let Some(subtitle) = [":", "：", " — ", " – "]
+            .iter()
+            .find_map(|sep| rest.strip_prefix(sep))
+            .map(str::trim)
+        && subtitle != site
+        && subtitle.chars().any(char::is_alphanumeric)
+    {
+        return heading;
+    }
+    title
 }

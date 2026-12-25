@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod cleaner;
+pub(super) use cleaner::reconcile_title;
 mod scorer;
 mod sections;
 mod utils;

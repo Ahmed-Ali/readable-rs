@@ -75,10 +75,10 @@ pub fn score_elements(
         if n.parent().is_none() || n.element_name().is_none() {
             return;
         }
-        // If this paragraph is less than 25 characters, don't even count it.
+        // Short sentences in compact scripts can still contain substantial prose.
         let inner_text = get_normalized_text_content(n, logger);
         let text_len = inner_text.chars().count();
-        if text_len < 25 {
+        if text_len < 25 && !is_compact_sentence(&inner_text) {
             return;
         }
 
@@ -319,6 +319,20 @@ fn recalculate_candidate_readability_score_using_link_density(
     end_span!(logger, CS_CALC_READABILITY_SCORE_WITH_LINK_DENSITY);
     let candidate_score = candidate.readability_score(store).unwrap() * (1.0 - link_density);
     candidate.set_readability_score(store, Some(candidate_score));
+}
+
+fn is_compact_sentence(text: &str) -> bool {
+    text.ends_with(['。', '！', '？'])
+        && text
+            .chars()
+            .filter(|c| {
+                matches!(c,
+                    '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}'
+                )
+            })
+            .take(10)
+            .count()
+            == 10
 }
 
 #[cfg(test)]

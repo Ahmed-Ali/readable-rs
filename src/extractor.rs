@@ -523,6 +523,7 @@ mod extractor_utils {
         by_line = unescape_html_entities(by_line.as_str());
         excerpt = unescape_html_entities(excerpt.as_str());
         sitename = unescape_html_entities(sitename.as_str());
+        title = super::article::reconcile_title(doc, title, &sitename);
         published_time = unescape_html_entities(published_time.as_str());
         add_point_to_span!(
             logger,

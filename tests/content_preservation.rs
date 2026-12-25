@@ -444,3 +444,55 @@ fn preserve_image_microdata_without_retaining_document_directives() {
     );
     assert!(doc.select_first("[http-equiv]").is_err());
 }
+
+#[test]
+fn promote_only_an_unambiguous_subtitle() {
+    let page = |heading: &str| {
+        read(&format!(
+            "<meta property='og:title' content='Rust Basics'><meta property='og:site_name' content='Press'>\
+        <nav><h1>Home</h1></nav><article>{heading}<p>{}</p></article>",
+            PROSE.repeat(5)
+        ))
+    };
+    let full = page("<h1>Rust Basics: <em>所有権の仕組み</em></h1><h2>Examples</h2>");
+    assert_eq!(full.title, "Rust Basics: 所有権の仕組み");
+    let doc = full.content.unwrap();
+    assert!(!doc.text_contents().contains("所有権"));
+    assert!(doc.select_first("h2").is_ok());
+    for heading in [
+        "<h1>Rust Basics: Press</h1>",
+        "<h1>Rust Basics II</h1>",
+        "<div hidden><h1>Rust Basics: Hidden</h1></div>",
+        "<h1>Rust Basics:<span hidden>Hidden</span></h1>",
+        "<h1>Rust Basics: First</h1><h1>Rust Basics: Second</h1>",
+    ] {
+        assert_eq!(page(heading).title, "Rust Basics", "{heading}");
+    }
+}
+
+#[test]
+fn compact_prose_outscores_short_navigation() {
+    let doc = read(
+        "<nav><a href='/'>Other pages</a></nav>\
+        <article><p>最初の段落には意味があります。</p><p>これは次の段落の文章です。</p></article>\
+        <div>Unrelated footer</div>",
+    )
+    .content
+    .unwrap();
+    assert!(doc.text_contents().contains("次の段落"));
+    assert!(!doc.text_contents().contains("Unrelated"));
+    assert!(doc.select_first("nav").is_err());
+}
+
+#[test]
+fn promoted_title_keeps_its_link_destination() {
+    let product = read(&format!(
+        "<title>Rust Basics</title><article><h1 id='top'>Rust Basics: Ownership</h1><p>{}<a href='#top'>Back</a></p></article>",
+        PROSE.repeat(5)
+    ));
+    assert_eq!(product.title, "Rust Basics: Ownership");
+    assert_eq!(
+        product.content.unwrap().select("[id=top]").unwrap().count(),
+        1
+    );
+}
