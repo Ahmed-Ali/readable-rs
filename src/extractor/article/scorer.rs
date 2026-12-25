@@ -321,7 +321,7 @@ fn recalculate_candidate_readability_score_using_link_density(
     candidate.set_readability_score(store, Some(candidate_score));
 }
 
-fn is_compact_sentence(text: &str) -> bool {
+pub(super) fn is_compact_sentence(text: &str) -> bool {
     text.ends_with(['。', '！', '？'])
         && text
             .chars()

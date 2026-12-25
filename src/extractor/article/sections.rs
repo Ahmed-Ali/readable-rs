@@ -117,3 +117,140 @@ pub(super) fn related_blocks(
         index..index + 1
     }
 }
+
+/// A section cluster needs two independent pieces of evidence. This avoids
+/// turning a lone section plus an arbitrary neighbouring card into an article.
+#[derive(Clone, Copy, PartialEq)]
+enum Block {
+    Chapter,
+    Support,
+    Interruption,
+    Notes,
+    Boundary,
+}
+
+pub(super) fn is_interruption(label: &str) -> bool {
+    label
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|token| {
+            matches!(
+                token,
+                "ad" | "ads" | "advertisement" | "sponsor" | "newsletter" | "signup" | "subscribe"
+            )
+        })
+}
+
+fn classify(node: &NodeRef, logger: &PerfLogger) -> Block {
+    if is_footnote(node) || node.attr_value("role").as_deref() == Some("doc-endnotes") {
+        return Block::Notes;
+    }
+    let label = match_string_for_node(node).to_ascii_lowercase();
+    if is_interruption(&label) {
+        return Block::Interruption;
+    }
+    if matches!(node.element_name(), Some("nav" | "article" | "footer"))
+        || NEGATIVE_CLASSES_AND_IDS.is_match(&label)
+        || node
+            .attr_value("role")
+            .is_some_and(|r| UNLIKELY_ROLES.contains(r.as_str()))
+    {
+        return Block::Boundary;
+    }
+    if node.element_name() == Some("section")
+        && node.element_children().iter().any(|h| {
+            matches!(h.element_name(), Some("h2" | "h3" | "h4" | "h5" | "h6"))
+                && !h.text_contents().trim().is_empty()
+        })
+        && node.select_first("article,nav").is_err()
+        && get_link_density(node, logger) < 0.25
+        && (node.select("p").unwrap().any(|p| {
+            let text = p.text_contents();
+            let text = text.trim();
+            text.chars().count() >= 25 || super::scorer::is_compact_sentence(text)
+        }) || node
+            .select_first("pre code,figure figcaption,table th")
+            .is_ok())
+    {
+        Block::Chapter
+    } else if supports_prose(node, logger)
+        || (matches!(node.element_name(), Some("section" | "div"))
+            && node.select_first("p").is_ok()
+            && node.select_first("article,nav,h1,h2,h3,h4,h5,h6").is_err()
+            && get_link_density(node, logger) < 0.25)
+        || (node.element_name() == Some("header") && get_link_density(node, logger) < 0.25)
+    {
+        Block::Support
+    } else {
+        Block::Boundary
+    }
+}
+
+/// Expand only inside the closest shared semantic container. Keep its own
+/// attributes and source order. Never climb out of an independent article.
+pub(super) fn join_sections(
+    top: &NodeRef,
+    store: &crate::node_ext::NodeScoreStore,
+    logger: &PerfLogger,
+) -> Option<NodeRef> {
+    use crate::node_ext::NodeScoreExt;
+    let mut child = None;
+    for scope in std::iter::once(top.clone()).chain(top.ancestors()) {
+        if matches!(scope.element_name(), Some("main" | "article" | "section")) {
+            let nodes = scope.element_children();
+            if nodes
+                .iter()
+                .filter(|n| n.element_name() == Some("section"))
+                .take(2)
+                .count()
+                == 2
+            {
+                let blocks: Vec<_> = nodes.iter().map(|n| classify(n, logger)).collect();
+                let chapters = || (0..nodes.len()).filter(|&i| blocks[i] == Block::Chapter);
+                let score = |i: usize| nodes[i].readability_score(store).unwrap_or_default();
+                let seed = match &child {
+                    Some(node) => chapters().find(|&i| &nodes[i] == node),
+                    None => chapters().max_by(|&i, &j| score(i).total_cmp(&score(j))),
+                };
+                if let Some(seed) = seed {
+                    let start = blocks[..seed]
+                        .iter()
+                        .rposition(|b| *b == Block::Boundary)
+                        .map_or(0, |i| i + 1);
+                    let end = (seed + 1..nodes.len())
+                        .find(|&i| blocks[i] == Block::Boundary)
+                        .unwrap_or(nodes.len());
+                    let range = start..end;
+                    if chapters().filter(|i| range.contains(i)).count() >= 2 {
+                        let targets = std::cell::LazyCell::new(|| {
+                            range
+                                .clone()
+                                .filter(|&i| matches!(blocks[i], Block::Chapter | Block::Support))
+                                .flat_map(|i| local_targets(&nodes[i]))
+                                .collect::<HashSet<_>>()
+                        });
+                        for (i, node) in nodes.iter().enumerate() {
+                            if !range.contains(&i)
+                                || blocks[i] == Block::Interruption
+                                || (blocks[i] == Block::Notes && !references_note(node, &targets))
+                            {
+                                node.detach();
+                            }
+                        }
+                        return Some(scope);
+                    }
+                }
+            }
+        }
+        if matches!(scope.element_name(), Some("article" | "main" | "body")) {
+            break;
+        }
+        child = Some(scope);
+    }
+    None
+}
+
+pub(super) fn references_note(node: &NodeRef, targets: &HashSet<String>) -> bool {
+    std::iter::once(node.clone())
+        .chain(node.descendants())
+        .any(|n| n.attr_value("id").is_some_and(|id| targets.contains(&id)))
+}

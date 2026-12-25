@@ -496,3 +496,47 @@ fn promoted_title_keeps_its_link_destination() {
         1
     );
 }
+
+#[test]
+fn join_chapters_across_interruptions_and_follow_endnotes() {
+    let doc = read(&format!(
+        "<main dir='rtl'><section id='first'><h2>Setup</h2><p>{PROSE}<a id='ref' href='#fn'>1</a></p></section>\
+         <div class='newsletter'><p>Subscribe</p></div><div class='ad'>Sponsored</div>\
+         <section id='second'><h2>Build</h2><div class='content'><p>{0}</p><p>{0}</p></div></section>\
+         <section id='third'><h2>Run</h2><pre><code>cargo run</code></pre></section>\
+         <section role='doc-endnotes'><ol><li id='fn'>Footnote <a href='#ref'>return</a></li></ol></section>\
+         <aside role='doc-footnote' id='unused'>Unused</aside>\
+         <article>Independent story</article><section><h2>Other</h2><p>{PROSE}</p></section></main>",
+        PROSE.repeat(5))).content.unwrap();
+    let names: Vec<_> = doc
+        .select("h2")
+        .unwrap()
+        .map(|h| h.text_contents())
+        .collect();
+    assert_eq!(names, ["Setup", "Build", "Run"]);
+    assert!(doc.select_first("#fn a[href='#ref']").is_ok());
+    assert!(doc.select_first("#ref[href='#fn']").is_ok());
+    assert!(doc.select_first("pre code").is_ok());
+    for noise in ["Subscribe", "Sponsored", "Unused", "Independent story"] {
+        assert!(!doc.text_contents().contains(noise), "{noise}");
+    }
+}
+
+#[test]
+fn chapter_join_stops_at_navigation_and_link_lists() {
+    for boundary in [
+        "<nav>Menu</nav>",
+        "<section><h2>Next</h2><p><a href='/'>More stories on entirely different topics</a></p></section>",
+    ] {
+        let doc = read(&format!(
+            "<article><section><h2>Start</h2><p>{0}</p></section>\
+            <section><h2>Continue</h2><p>{0}</p></section>{boundary}\
+            <section><h2>Unrelated</h2><p>{PROSE}</p></section></article>",
+            PROSE.repeat(4)
+        ))
+        .content
+        .unwrap();
+        assert_eq!(doc.select("h2").unwrap().count(), 2);
+        assert!(!doc.text_contents().contains("Unrelated"));
+    }
+}

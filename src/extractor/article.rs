@@ -286,7 +286,9 @@ impl<'a> ContentParser<'a> {
             body.as_node(),
             logger,
         );
-        let top = result.top_candidate;
+        let joined = sections::join_sections(&result.top_candidate, &score_store, logger);
+        let grouped = joined.is_some();
+        let top = joined.unwrap_or(result.top_candidate);
         if self.options.debug && cfg!(debug_assertions) {
             eprintln!(
                 "readable-rs: selected <{}> from {} scoring elements (body fallback={})",
@@ -305,15 +307,17 @@ impl<'a> ContentParser<'a> {
         let section = sections::related_blocks(&parent, &siblings, &top, logger);
         let targets = LazyCell::new(|| sections::local_targets(&top));
         for (i, sibling) in siblings.into_iter().enumerate() {
-            let footnote = sections::is_footnote(&sibling);
+            if grouped && sibling != top {
+                continue;
+            }
+            let footnote = sections::is_footnote(&sibling)
+                || sibling.attr_value("role").as_deref() == Some("doc-endnotes");
             let linked = footnote
-                && matches!(parent.element_name(), Some("article" | "section"))
-                && sibling
-                    .attr_value("id")
-                    .is_some_and(|id| targets.contains(&id));
+                && matches!(parent.element_name(), Some("article" | "section" | "main"))
+                && sections::references_note(&sibling, &targets);
             if section.contains(&i)
                 || linked
-                || should_append_sibling(&sibling, &top, logger, &score_store)
+                || (!footnote && should_append_sibling(&sibling, &top, logger, &score_store))
             {
                 let name = sibling.element_name()?;
                 if ALTER_TO_DIV_EXCEPTIONS.contains(name)

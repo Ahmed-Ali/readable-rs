@@ -158,7 +158,19 @@ pub fn clean(
 
         add_point_to_span_str!(logger, CONTENT_CLEANUP, "past_DEFAULT_ELEMENTS_TO_SCORE");
 
-        if node_name == "div" {
+        // A single-paragraph signup may otherwise lose its label before
+        // the section pass can distinguish it from the article's prose.
+        if node_name == "div"
+            && !(super::sections::is_interruption(&match_string.to_ascii_lowercase())
+                && unwrapped_node.parent().is_some_and(|parent| {
+                    matches!(parent.element_name(), Some("article" | "section" | "main"))
+                        && parent
+                            .children()
+                            .filter(|n| n.element_name() == Some("section"))
+                            .nth(1)
+                            .is_some()
+                }))
+        {
             add_point_to_span_str!(logger, CONTENT_CLEANUP, "before_process_div_node");
             if let Some(n) =
                 process_div_node(unwrapped_node.clone(), &mut elements_to_score, logger)
