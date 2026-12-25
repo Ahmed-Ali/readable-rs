@@ -6,14 +6,17 @@ mod article;
 use crate::logging::PerfConsoleListener;
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
-use crate::node_ext::NodeScoreStore;
+use crate::media::unwrap_noscript_images;
 
 use crate::parser::{NodeExt, NodeRef, parse_html};
 use crate::utils::*;
 use crate::*;
 use std::rc::Rc;
 
-fn create_perf_logger() -> PerfLogger {
+fn create_perf_logger(debug: bool) -> PerfLogger {
+    if !debug || !cfg!(debug_assertions) {
+        return PerfLogger::new(Vec::new());
+    }
     let listeners = vec![Listener::new(Rc::new(PerfConsoleListener {}))];
     PerfLogger::new(listeners)
 }
@@ -94,10 +97,10 @@ mod extractor_utils {
             if let Some(s) = ctx.as_str() {
                 return JSON_LD_CONTEXT.is_match(s);
             }
-            if let Some(obj) = ctx.as_object() {
-                if let Some(vocab) = obj.get("@vocab").and_then(|v| v.as_str()) {
-                    return JSON_LD_CONTEXT.is_match(vocab);
-                }
+            if let Some(obj) = ctx.as_object()
+                && let Some(vocab) = obj.get("@vocab").and_then(|v| v.as_str())
+            {
+                return JSON_LD_CONTEXT.is_match(vocab);
             }
         }
         false
@@ -142,8 +145,12 @@ mod extractor_utils {
                 node => vec![node],
             })
             .flat_map(|node| {
-                std::iter::once(node)
-                    .chain(node.get("@graph").and_then(Value::as_array).into_iter().flatten())
+                std::iter::once(node).chain(
+                    node.get("@graph")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten(),
+                )
             })
             .find(|node| node.get("@id").and_then(Value::as_str) == Some(id))
     }
@@ -153,7 +160,9 @@ mod extractor_utils {
     fn author_name<'a>(author: &'a Value, documents: &'a [Value]) -> Option<&'a str> {
         author.get("name").and_then(Value::as_str).or_else(|| {
             let id = author.get("@id").and_then(Value::as_str)?;
-            referenced_node(documents, id)?.get("name").and_then(Value::as_str)
+            referenced_node(documents, id)?
+                .get("name")
+                .and_then(Value::as_str)
         })
     }
 
@@ -229,10 +238,10 @@ mod extractor_utils {
                 }
             }
 
-            if let Some(publisher) = article.get("publisher") {
-                if let Some(name) = publisher.get("name").and_then(|v| v.as_str()) {
-                    metadata.site_name = Some(name.trim().to_string());
-                }
+            if let Some(publisher) = article.get("publisher")
+                && let Some(name) = publisher.get("name").and_then(|v| v.as_str())
+            {
+                metadata.site_name = Some(name.trim().to_string());
             }
 
             if let Some(description) = article.get("description").and_then(|v| v.as_str()) {
@@ -255,6 +264,12 @@ mod extractor_utils {
             // <p> block.
             let mut replaced = false;
             let br_node = br.as_node();
+            if br_node
+                .ancestors()
+                .any(|n| matches!(n.element_name(), Some("pre" | "code")))
+            {
+                continue;
+            }
             let mut next = br_node.next_sibling();
 
             // If we find a <br> chain, remove the <br>s until we hit another element
@@ -294,7 +309,11 @@ mod extractor_utils {
                             break;
                         }
                     }
-                    if !is_phrasing_content(&next_unwraped) {
+                    // A nested break chain will form its own paragraph.
+                    if !is_phrasing_content(&next_unwraped)
+                        || (next_unwraped.as_element().is_some()
+                            && next_unwraped.select_first("br + br").is_ok())
+                    {
                         break;
                     }
 
@@ -309,10 +328,10 @@ mod extractor_utils {
                 {
                     p_element.last_child().unwrap().detach();
                 }
-                if let Some(parent) = p_element.parent() {
-                    if parent.element_name() == Some("p") {
-                        parent.clone().clone_and_rename_element("div");
-                    }
+                if let Some(parent) = p_element.parent()
+                    && parent.element_name() == Some("p")
+                {
+                    parent.clone().clone_and_rename_element("div");
                 }
             }
         }
@@ -323,20 +342,20 @@ mod extractor_utils {
     pub fn clean_classes<S: BuildHasher>(root: &NodeRef, classes_to_keep: &HashSet<String, S>) {
         let mut current = Some(root.clone());
         while let Some(node) = current {
-            if let Some(e) = node.as_element() {
-                if let Some(class_name) = node.attr_value("class") {
-                    let class_names = normalize_text(class_name.as_str())
-                        .split(' ')
-                        .filter(|cls| {
-                            classes_to_keep.contains(*cls) || CLASSES_TO_PRESERVE.contains(*cls)
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if class_names.is_empty() {
-                        e.attributes.borrow_mut().remove("class");
-                    } else {
-                        e.attributes.borrow_mut().insert("class", class_names);
-                    }
+            if let Some(e) = node.as_element()
+                && let Some(class_name) = node.attr_value("class")
+            {
+                let class_names = normalize_text(class_name.as_str())
+                    .split(' ')
+                    .filter(|cls| {
+                        classes_to_keep.contains(*cls) || CLASSES_TO_PRESERVE.contains(*cls)
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if class_names.is_empty() {
+                    e.attributes.borrow_mut().remove("class");
+                } else {
+                    e.attributes.borrow_mut().insert("class", class_names);
                 }
             }
             current = get_next_node(&node, false);
@@ -437,16 +456,17 @@ mod extractor_utils {
                     property_matches = true;
                 }
             }
-            if let Some(e_n) = e_name {
-                if !property_matches && META_NAME_PATTERN.is_match(e_n.as_str()) {
-                    name = e_n.clone();
-                    name = name
-                        .trim()
-                        .to_lowercase()
-                        .replace('.', ":")
-                        .replace(' ', "");
-                    values.insert(name, content.clone());
-                }
+            if let Some(e_n) = e_name
+                && !property_matches
+                && META_NAME_PATTERN.is_match(e_n.as_str())
+            {
+                name = e_n.clone();
+                name = name
+                    .trim()
+                    .to_lowercase()
+                    .replace('.', ":")
+                    .replace(' ', "");
+                values.insert(name, content.clone());
             }
         }
         let jsonld = get_json_ld_metadata(doc, logger);
@@ -533,13 +553,13 @@ mod extractor_utils {
             curr_title = origin_title.clone();
         }
 
-        if curr_title.is_empty() {
-            if let Ok(title_element) = doc.select_first("#title") {
-                origin_title = get_normalized_text_content(title_element.as_node(), logger)
-                    .trim()
-                    .to_string();
-                curr_title = origin_title.clone();
-            }
+        if curr_title.is_empty()
+            && let Ok(title_element) = doc.select_first("#title")
+        {
+            origin_title = get_normalized_text_content(title_element.as_node(), logger)
+                .trim()
+                .to_string();
+            curr_title = origin_title.clone();
         }
 
         let mut title_had_hierarchical_separators = false;
@@ -589,7 +609,7 @@ mod extractor_utils {
                     }
                 }
             }
-        } else if curr_title.len() > 150 || curr_title.len() < 15 {
+        } else if !(15..=150).contains(&curr_title.chars().count()) {
             let h_ones: Vec<_> = doc.select("h1").unwrap().collect();
             if h_ones.len() == 1 {
                 curr_title = h_ones[0].text_contents().trim().to_string();
@@ -599,7 +619,7 @@ mod extractor_utils {
         curr_title = normalize_text(curr_title.as_str());
 
         let curr_title_word_count = word_count(curr_title.as_str());
-        if curr_title_word_count <= 4 {
+        if !origin_title.is_empty() && curr_title_word_count <= 4 {
             if !title_had_hierarchical_separators {
                 curr_title = origin_title
             } else {
@@ -628,16 +648,12 @@ pub struct Extractor<'a> {
 }
 
 impl Extractor<'_> {
-    pub fn new<'a>(
-        html: &'a str,
-        doc_uri: String,
-        options: ExtractOptions,
-    ) -> Extractor<'a> {
+    pub fn new<'a>(html: &'a str, doc_uri: String, options: ExtractOptions) -> Extractor<'a> {
         Extractor {
             html,
             doc_uri,
+            logger: create_perf_logger(options.debug),
             options,
-            logger: create_perf_logger(),
         }
     }
 
@@ -645,13 +661,17 @@ impl Extractor<'_> {
         let logger = &self.logger;
         start_span!(logger, EXTRACT);
         let document = parse_html(self.html);
-        let mut score_store = NodeScoreStore::default();
         unwrap_noscript_images(&document);
         let metadata = get_metadata(&document, logger);
         let lang = document
             .select_first("html")
             .ok()
-            .and_then(|html| html.attributes.borrow().get("lang").map(|lang| lang.trim().to_string()))
+            .and_then(|html| {
+                html.attributes
+                    .borrow()
+                    .get("lang")
+                    .map(|lang| lang.trim().to_string())
+            })
             .unwrap_or_default();
         let article_title = if !metadata.title.trim().is_empty() {
             metadata.title.clone()
@@ -660,103 +680,44 @@ impl Extractor<'_> {
         };
 
         prep_doc(&document, self.options.remove_style_tags, logger);
-        let fallback_html = self.html;
-        let initial_by_line = if metadata.by_line.trim().is_empty() {
-            None
-        } else {
-            Some(metadata.by_line.clone())
+        let mut product = Product {
+            title: metadata.title,
+            by_line: metadata.by_line,
+            sitename: metadata.sitename,
+            excerpt: metadata.excerpt,
+            published_time: metadata.published_time,
+            lang,
+            ..Product::default()
         };
-        let content_data = article::get_content(
+        let initial_by_line = (!product.by_line.trim().is_empty()).then(|| product.by_line.clone());
+        if let Some(data) = article::get_content(
             document.clone(),
             self.options.clone(),
             article_title,
             initial_by_line,
-            &mut score_store,
-            &self.logger,
-        );
-
-        if content_data.is_none() {
-            let fallback_doc = parse_html(fallback_html);
-            if let Ok(body) = fallback_doc.select_first("body") {
-                let fallback_page = new_html_element("div");
-                if let Some(e) = fallback_page.as_element() {
-                    e.attributes
-                        .borrow_mut()
-                        .insert("id", "readability-page-1".to_string());
-                    e.attributes
-                        .borrow_mut()
-                        .insert("class", "page".to_string());
-                }
-                move_children(body.as_node(), &fallback_page);
-                self.post_process_content(&fallback_page, &document);
-                let fallback_container = new_html_element("div");
-                fallback_container.append(fallback_page);
-                let mut excerpt = metadata.excerpt;
-                if excerpt.trim().is_empty() {
-                    if let Ok(p) = fallback_container.select_first("p") {
-                        excerpt = p.as_node().text_contents().trim().to_string();
-                    }
-                }
-                return Product {
-                    title: metadata.title,
-                    content: Some(fallback_container),
-                    by_line: metadata.by_line,
-                    dir: String::new(),
-                    sitename: metadata.sitename,
-                    excerpt,
-                    published_time: metadata.published_time,
-                    lang,
-                    score_store,
-                };
+            logger,
+        ) {
+            if product.excerpt.trim().is_empty()
+                && let Ok(p) = data.content.select_first("p")
+            {
+                product.excerpt = p.as_node().text_contents().trim().to_string();
             }
-            return Product {
-                title: metadata.title,
-                content: None,
-                by_line: metadata.by_line,
-                dir: String::new(),
-                sitename: metadata.sitename,
-                excerpt: metadata.excerpt,
-                published_time: metadata.published_time,
-                lang,
-                score_store,
-            };
+            self.post_process_content(&data.content, &document);
+            product.by_line = data.by_line;
+            product.dir = data.article_dir;
+            product.score_store = data.score_store;
+            product.content = Some(data.content);
         }
-
-        let content_data = content_data.unwrap();
-        let mut excerpt = metadata.excerpt;
-        if excerpt.trim().is_empty() {
-            if let Ok(p) = content_data.content.select_first("p") {
-                excerpt = p.as_node().text_contents().trim().to_string();
-            }
-        }
-        self.post_process_content(&content_data.content, &document);
-
-        let product = Product {
-            title: metadata.title,
-            content: Some(content_data.content),
-            by_line: if !metadata.by_line.is_empty() {
-                metadata.by_line
-            } else {
-                content_data.by_line
-            },
-            dir: content_data.article_dir,
-            sitename: metadata.sitename,
-            excerpt,
-            published_time: metadata.published_time,
-            lang,
-            score_store,
-        };
-
         end_span!(logger, EXTRACT);
         product
     }
 
     fn post_process_content(&self, content_node: &NodeRef, document: &NodeRef) {
         let mut base_path = String::new();
-        if let Ok(base) = document.select_first("base") {
-            if let Some(href) = base.as_node().attr_value("href") {
-                base_path = href;
-            }
+        if let Ok(base) = document.select_first("base")
+            && let Some(href) = base.as_node().attr_value("href")
+        {
+            base_path = href;
         }
         replace_relative_urls_with_absolute(
             content_node,

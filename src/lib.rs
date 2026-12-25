@@ -39,14 +39,15 @@ macro_rules! d {
 mod logging;
 mod extractor;
 
+mod media;
 mod models;
 mod node_ext;
 mod node_utils;
 mod utils;
 
-pub use models::{Product, ExtractOptions};
+pub use models::{ExtractOptions, Product};
 pub use node_ext::NodeScoreStore;
-pub use node_utils::{new_html_element, NodeExt};
+pub use node_utils::{NodeExt, new_html_element};
 
 /// Convenience re-exports of DOM helpers for post-processing extracted content.
 ///
@@ -60,12 +61,12 @@ pub mod shared_utils {
 
 /// Thin wrappers around the underlying HTML parser.
 ///
-/// [`NodeRef`] is the reference-counted DOM node type used throughout the crate.
-/// [`parse_html`] parses a complete HTML document into a [`NodeRef`] tree.
+/// [`parser::NodeRef`] is the reference-counted DOM node type used throughout the crate.
+/// [`parser::parse_html`] parses a complete HTML document into a [`parser::NodeRef`] tree.
 pub mod parser {
+    pub use crate::node_utils::{NodeExt, new_html_element};
     use kuchikikiki::traits::TendrilSink;
     pub use kuchikikiki::{Attributes, NodeRef};
-    pub use crate::node_utils::{new_html_element, NodeExt};
 
     /// Parse an HTML string into a [`NodeRef`] document tree.
     ///
@@ -103,7 +104,9 @@ pub mod parser {
 /// # Returns
 ///
 /// A [`Product`] whose `content` field is `Some` if article content was found,
-/// or `None` if the page did not contain extractable content.
+/// or `None` if no content survived cleanup or the scoring limit prevented extraction.
+/// Metadata is available independently. Sanitize untrusted HTML before rendering
+/// it, as extraction can preserve attributes and embedded media.
 ///
 /// # Examples
 ///
@@ -112,7 +115,8 @@ pub mod parser {
 ///
 /// let html = "<html><body><p>Short.</p></body></html>";
 /// let product = extract(html, "https://example.com", ExtractOptions::default());
-/// // product.content may be None — the paragraph is below the default char_threshold.
+/// // Short articles are still returned after retrying.
+/// assert!(product.content.is_some());
 /// ```
 pub fn extract(html_str: &str, doc_uri: &str, options: ExtractOptions) -> Product {
     let processor = extractor::Extractor::new(html_str, doc_uri.to_string(), options);

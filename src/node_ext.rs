@@ -3,9 +3,12 @@
 
 use crate::parser::NodeRef;
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct NodeMeta {
+    // Keep the allocation address unique without keeping a detached DOM alive.
+    _identity: Weak<kuchikikiki::Node>,
     readability_score: Option<f64>,
     is_readability_data_table: bool,
 }
@@ -16,7 +19,8 @@ struct NodeMeta {
 /// [`NodeRef`] values are reference-counted and cannot hold arbitrary
 /// side-channel data, so the scorer keeps a `HashMap` keyed by the
 /// underlying pointer address.  Each call to [`crate::extract`] produces
-/// its own `NodeScoreStore`; scores are **not** shared across extractions.
+/// its own `NodeScoreStore`. Weak references preserve identity without retaining
+/// the DOM. Like the DOM, the store is single-threaded.
 ///
 /// # Examples
 ///
@@ -33,12 +37,28 @@ pub struct NodeScoreStore {
     map: HashMap<usize, NodeMeta>,
 }
 
-/// Derive a stable key for a [`NodeRef`] by taking the address of the
-/// inner `Node` value.  Two `NodeRef`s that point to the same tree node
-/// will produce the same key.
+impl NodeScoreStore {
+    fn entry(&mut self, node: &NodeRef) -> &mut NodeMeta {
+        self.map.entry(node_key(node)).or_insert_with(|| NodeMeta {
+            _identity: Rc::downgrade(&node.0),
+            ..NodeMeta::default()
+        })
+    }
+
+    /// Read the score of an original candidate in the selected result.
+    /// Returns None for unscored nodes and nodes from another document.
+    pub fn readability_score(&self, node: &NodeRef) -> Option<f64> {
+        node.readability_score(self)
+    }
+
+    /// Whether the winning pass classified this node as a data table.
+    pub fn is_data_table(&self, node: &NodeRef) -> bool {
+        node.is_readability_data_table(self)
+    }
+}
+
 fn node_key(node: &NodeRef) -> usize {
-    let ptr: *const _ = &**node;
-    ptr as usize
+    Rc::as_ptr(&node.0) as usize
 }
 
 /// Extension trait that attaches readability scoring and table-classification
@@ -64,7 +84,11 @@ pub trait NodeScoreExt {
 
     /// Mark (or unmark) this node as a data table.  Data tables are
     /// protected from removal during the "clean conditionally" pass.
-    fn set_readability_data_table(&self, store: &mut NodeScoreStore, is_readability_data_table: bool);
+    fn set_readability_data_table(
+        &self,
+        store: &mut NodeScoreStore,
+        is_readability_data_table: bool,
+    );
 }
 
 impl NodeScoreExt for NodeRef {
@@ -74,14 +98,12 @@ impl NodeScoreExt for NodeRef {
     }
 
     fn offset_readability_score(&self, store: &mut NodeScoreStore, offset: f64) {
-        let key = node_key(self);
-        let entry = store.map.entry(key).or_default();
+        let entry = store.entry(self);
         entry.readability_score = Some(entry.readability_score.unwrap_or(0.0) + offset);
     }
 
     fn set_readability_score(&self, store: &mut NodeScoreStore, value: Option<f64>) {
-        let key = node_key(self);
-        let entry = store.map.entry(key).or_default();
+        let entry = store.entry(self);
         entry.readability_score = value;
     }
 
@@ -94,9 +116,12 @@ impl NodeScoreExt for NodeRef {
             .unwrap_or(false)
     }
 
-    fn set_readability_data_table(&self, store: &mut NodeScoreStore, is_readability_data_table: bool) {
-        let key = node_key(self);
-        let entry = store.map.entry(key).or_default();
+    fn set_readability_data_table(
+        &self,
+        store: &mut NodeScoreStore,
+        is_readability_data_table: bool,
+    ) {
+        let entry = store.entry(self);
         entry.is_readability_data_table = is_readability_data_table;
     }
 }

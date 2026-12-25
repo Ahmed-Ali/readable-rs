@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::logging::logger::*;
-use crate::node_ext::{NodeScoreStore, NodeScoreExt};
+use crate::media::is_possibly_useful_video_node;
+use crate::node_ext::{NodeScoreExt, NodeScoreStore};
 use crate::parser::{NodeExt, NodeRef};
 use crate::utils::*;
 
@@ -18,11 +19,11 @@ pub fn clean_presentation_styles(node: &NodeRef) {
     for p_attr in PRESENTATIONAL_ATTRIBUTES.iter().cloned() {
         attrs.remove(p_attr);
     }
-    if let Some(name) = node.element_name() {
-        if DEPRECATED_SIZE_ATTRIBUTE_ELEMS.contains(name) {
-            attrs.remove("width");
-            attrs.remove("height");
-        }
+    if let Some(name) = node.element_name()
+        && DEPRECATED_SIZE_ATTRIBUTE_ELEMS.contains(name)
+    {
+        attrs.remove("width");
+        attrs.remove("height");
     }
 
     let mut c = node.first_element_child();
@@ -35,8 +36,8 @@ pub fn clean_presentation_styles(node: &NodeRef) {
 /// Return a tuple indicating how many rows and columns this table has.
 /// return.0 is rows and return.1 is cols
 pub fn count_rows_and_cols_in_node(node: &NodeRef) -> (u64, u64) {
-    let mut rows = 0;
-    let mut cols = 0;
+    let mut rows = 0u64;
+    let mut cols = 0u64;
     if node.element_name() != Some("table") {
         // return early...
         return (rows, cols);
@@ -45,26 +46,26 @@ pub fn count_rows_and_cols_in_node(node: &NodeRef) -> (u64, u64) {
         let trn = tr.as_node();
         if let Some(rs) = trn.attr_value("rowspan") {
             if let Ok(rs) = rs.parse::<u64>() {
-                rows += rs;
+                rows = rows.saturating_add(rs);
             } else {
-                rows += 1;
+                rows = rows.saturating_add(1);
             }
         } else {
-            rows += 1;
+            rows = rows.saturating_add(1);
         }
 
         // Now look for column-related info
-        let mut columns_in_this_row = 0;
+        let mut columns_in_this_row = 0u64;
         trn.select("td").unwrap().for_each(|cell| {
             let celln = cell.as_node();
             if let Some(cs) = celln.attr_value("colspan") {
                 if let Ok(cs) = cs.parse::<u64>() {
-                    columns_in_this_row += cs;
+                    columns_in_this_row = columns_in_this_row.saturating_add(cs);
                 } else {
-                    columns_in_this_row += 1;
+                    columns_in_this_row = columns_in_this_row.saturating_add(1);
                 }
             } else {
-                columns_in_this_row += 1;
+                columns_in_this_row = columns_in_this_row.saturating_add(1);
             }
         });
 
@@ -117,14 +118,14 @@ pub fn mark_data_tables_in_node(node: &NodeRef, store: &mut NodeScoreStore) {
             return;
         }
 
-        if let Ok(c) = table_node.select_first("caption") {
-            if c.as_node().first_child().is_some() {
-                if debug_tables {
-                    eprintln!("table: caption -> data");
-                }
-                table_node.set_readability_data_table(store, true);
-                return;
+        if let Ok(c) = table_node.select_first("caption")
+            && c.as_node().first_child().is_some()
+        {
+            if debug_tables {
+                eprintln!("table: caption -> data");
             }
+            table_node.set_readability_data_table(store, true);
+            return;
         }
 
         // If the table has a descendant with any of these tags, consider a data table:
@@ -170,7 +171,12 @@ pub fn mark_data_tables_in_node(node: &NodeRef, store: &mut NodeScoreStore) {
         }
 
         if debug_tables {
-            eprintln!("table: rows/cols {}x{} -> {}", rows, cols, (rows * cols) > 10);
+            eprintln!(
+                "table: rows/cols {}x{} -> {}",
+                rows,
+                cols,
+                (rows * cols) > 10
+            );
         }
         table_node.set_readability_data_table(store, (rows * cols) > 10);
     });
@@ -215,25 +221,6 @@ pub fn should_append_sibling(
     false
 }
 
-fn get_char_count_from_text(txt: &str, c: char) -> usize {
-    let pieces: Vec<_> = txt.split(c).collect();
-    pieces.len() - 1
-}
-
-fn get_text_density(node: &NodeRef, tags: &[&str], logger: &PerfLogger) -> f64 {
-    let text_length = get_normalized_text_content(node, logger).len();
-    if text_length == 0 {
-        return 0.0;
-    }
-    let mut children_length = 0;
-    for tag in tags {
-        for child in select_descendants(node, tag) {
-            children_length += get_normalized_text_content(&child, logger).len();
-        }
-    }
-    children_length as f64 / text_length as f64
-}
-
 pub fn is_safe_to_remove_node(
     node: &NodeRef,
     tag: &str,
@@ -254,12 +241,9 @@ pub fn is_safe_to_remove_node(
     }
 
     // Next check if we're inside a data table, in which case don't remove it as well.
-    if has_ancestor_tag_with_predicate(
-        node,
-        "table",
-        DEFAULT_MAX_ANCESTORS_DEPTH,
-        |n| n.is_readability_data_table(store),
-    ) {
+    if has_ancestor_tag_with_predicate(node, "table", DEFAULT_MAX_ANCESTORS_DEPTH, |n| {
+        n.is_readability_data_table(store)
+    }) {
         return false;
     }
 
@@ -279,61 +263,78 @@ pub fn is_safe_to_remove_node(
         return true;
     }
     let node_content = get_normalized_text_content(node, logger);
-    if get_char_count_from_text(node_content.as_str(), ',') < 10 {
+    if node_content.matches(',').take(10).count() < 10 {
         // If there are not very many commas, and the number of
         // non-paragraph elements is more than paragraphs or other
         // ominous signs, remove the element.
-        let p = select_descendants(node, "p").len();
-        let img = select_descendants(node, "img").len();
-        let li_count = select_descendants(node, "li").len();
-        let li = li_count as i64 - 100;
-        let input = select_descendants(node, "input").len();
-        let embeds = concate_nodes_with_selectors(node, vec!["object", "embed", "iframe"]);
-
-        let mut embed_count = 0;
-        for n in embeds {
-            if let Some(en) = n.element_name() {
-                if is_possibly_useful_video_node(&n, en) {
-                    return false;
-                }
-            }
-            embed_count += 1;
-        }
-
-        if matches_ad_or_loading(node_content.as_str()) {
+        if matches_ad_or_loading(&node_content) {
             return true;
         }
-
-        let textish_tags = vec![
-            "span", "li", "td", "blockquote", "dl", "div", "img", "ol", "p", "pre", "table", "ul",
-        ];
-        let text_density = get_text_density(node, textish_tags.as_slice(), logger);
-        let heading_density =
-            get_text_density(node, &["h1", "h2", "h3", "h4", "h5", "h6"], logger);
-        let link_density = get_link_density(node, logger);
         let content_len = node_content.chars().count();
-        let has_figure_ancestor =
-            has_ancestor_tag(node, "figure", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH);
-
-        let mut is_list = is_list;
-        if !is_list && content_len > 0 {
-            let mut list_length = 0;
-            for list in concate_nodes_with_selectors(node, vec!["ul", "ol"]) {
-                list_length += get_normalized_text_content(&list, logger).len();
+        let (mut p, mut img, mut li_count, mut input, mut embed_count) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut list_length = 0;
+        let mut heading_length = 0;
+        let mut has_text = false;
+        // No mutations during this pass. Count tags together and only measure
+        // text when the result can still affect a decision.
+        for child in node.descendants() {
+            let Some(name) = child.element_name() else {
+                continue;
+            };
+            match name {
+                "p" => p += 1,
+                "img" => img += 1,
+                "li" => li_count += 1,
+                "input" => input += 1,
+                "object" | "embed" | "iframe" => {
+                    if is_possibly_useful_video_node(&child, name) {
+                        return false;
+                    }
+                    embed_count += 1;
+                }
+                "ul" | "ol" if !is_list => {
+                    list_length += get_normalized_text_content(&child, logger).chars().count();
+                }
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" if content_len < 25 => {
+                    heading_length += get_normalized_text_content(&child, logger).chars().count();
+                }
+                _ => {}
             }
-            if (list_length as f64 / content_len as f64) > 0.9 {
-                is_list = true;
+            if !has_text
+                && img == 0
+                && matches!(
+                    name,
+                    "span"
+                        | "li"
+                        | "td"
+                        | "blockquote"
+                        | "dl"
+                        | "div"
+                        | "ol"
+                        | "p"
+                        | "pre"
+                        | "table"
+                        | "ul"
+                )
+            {
+                has_text = !child.text_contents().trim().is_empty();
             }
         }
+        let heading_density = heading_length as f64 / content_len.max(1) as f64;
+        let is_list = is_list || (list_length as f64 > content_len as f64 * 0.9);
+        let link_density = get_link_density(node, logger);
+        let has_figure_ancestor =
+            has_ancestor_tag(node, "figure", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH);
 
         let mut remove = false;
         if !has_figure_ancestor && img > 1 && (p as f64 / img as f64) < 0.5 {
             remove = true;
         }
-        if !is_list && li > p as i64 {
+        if !is_list && li_count > p + 100 {
             remove = true;
         }
-        if input > (p as f64 / 3.0).floor() as usize {
+        if input > p / 3 {
             remove = true;
         }
         if !is_list
@@ -354,7 +355,7 @@ pub fn is_safe_to_remove_node(
         if (embed_count == 1 && content_len < 75) || embed_count > 1 {
             remove = true;
         }
-        if img == 0 && text_density == 0.0 {
+        if img == 0 && !has_text {
             remove = true;
         }
 

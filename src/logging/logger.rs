@@ -20,7 +20,7 @@ bitflags! {
         const METHOD_DEBUG             = 1 << 6;
         const PREP_ARTICLE_METHODS     = 1 << 7;
         const DATA_TABLE_MARKING       = 1 << 8;
-        const ALL                      = std::u32::MAX;
+        const ALL                      = u32::MAX;
     }
 }
 

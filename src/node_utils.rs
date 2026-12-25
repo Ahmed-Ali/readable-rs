@@ -127,10 +127,7 @@ impl NodeExt for NodeRef {
         if self.as_element().is_none() {
             return self;
         }
-        let source_tag = self
-            .element_name()
-            .unwrap_or("")
-            .to_lowercase();
+        let source_tag = self.element_name().unwrap_or("").to_lowercase();
         let e = self.as_element().unwrap();
         let name = QualName::new(None, html5ever::ns!(html), LocalName::from(tag_name));
         let new_node = NodeRef::new(NodeData::Element(ElementData {
@@ -140,12 +137,12 @@ impl NodeExt for NodeRef {
             }),
             template_contents: e.template_contents.clone(),
         }));
-        if matches!(source_tag.as_str(), "table" | "th" | "td" | "hr" | "pre") {
-            if let Some(new_e) = new_node.as_element() {
-                let mut attrs = new_e.attributes.borrow_mut();
-                attrs.remove("width");
-                attrs.remove("height");
-            }
+        if matches!(source_tag.as_str(), "table" | "th" | "td" | "hr" | "pre")
+            && let Some(new_e) = new_node.as_element()
+        {
+            let mut attrs = new_e.attributes.borrow_mut();
+            attrs.remove("width");
+            attrs.remove("height");
         }
 
         while self.first_child().is_some() {
@@ -162,7 +159,7 @@ impl NodeExt for NodeRef {
 mod tests {
     use super::*;
     use crate::parser::parse_html;
-    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
 
     #[test]
     fn clone_and_rename_element_non_element_does_not_panic() {

@@ -5,7 +5,7 @@ use crate::*;
 
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
-use crate::node_ext::{NodeScoreStore, NodeScoreExt};
+use crate::node_ext::{NodeScoreExt, NodeScoreStore};
 use crate::parser::{NodeExt, NodeRef, new_html_element};
 use std::cmp::Ordering;
 use utils::*;
@@ -97,7 +97,7 @@ pub fn score_elements(
 
         // For every 100 characters in this paragraph, add another point.
         // Up to 3 points.
-        let text_len_by_100 = (inner_text.chars().count() as f64 / 100.0).floor() as usize;
+        let text_len_by_100 = text_len / 100;
         content_score += text_len_by_100.min(3);
         // Initialize and score ancestors.
         ancestors.iter().enumerate().for_each(|(level, ancstr)| {
@@ -136,7 +136,8 @@ pub fn score_elements(
         CONTENT_SCORING,
         "find_potential_top_candidates_begin"
     );
-    let top_candidates = get_top_candidates(&candidates, store, max_number_of_top_candidates, logger);
+    let top_candidates =
+        get_top_candidates(&candidates, store, max_number_of_top_candidates, logger);
     add_point_to_span_str!(logger, CONTENT_SCORING, "find_potential_top_candidates_end");
 
     add_point_to_span_str!(logger, CONTENT_SCORING, "find_top_candidate_begin");
@@ -146,7 +147,7 @@ pub fn score_elements(
 
     // If we still have no top candidate, just use the body as a last resort.
     // We also have to copy the body node so it is something we can modify.
-    let tc_opt = top_candidates.get(0);
+    let tc_opt = top_candidates.first();
     if tc_opt.is_none() || tc_opt.unwrap().element_name() == Some("body") {
         // Move all of the page's children into top_candidate
         had_to_create_top_candidate_node = true;
@@ -281,7 +282,7 @@ fn get_top_candidates(
         "calculate_candidates_score_begin"
     );
     for c in all_candidates {
-        recalculate_candidate_readability_score_using_link_density(&c, store, logger);
+        recalculate_candidate_readability_score_using_link_density(c, store, logger);
         top_candidates.push(c.clone());
     }
     add_point_to_span_str!(

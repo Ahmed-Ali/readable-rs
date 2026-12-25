@@ -1,8 +1,8 @@
 // Copyright (c) 2024 Ahmed Ali
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::parser::NodeRef;
 use crate::node_ext::NodeScoreStore;
+use crate::parser::NodeRef;
 use std::collections::HashSet;
 
 /// Metadata extracted from a page's `<meta>` tags, JSON-LD, and heuristic
@@ -71,19 +71,19 @@ pub struct ExtractOptions {
     pub debug: bool,
     /// Strip all `<style>` elements from the document before extraction.
     pub remove_style_tags: bool,
-    /// When `true`, apply additional cleanup passes that produce output
-    /// suitable for embedding in an EPUB (e.g. stricter image handling).
+    /// Flatten responsive pictures to a single image, prefer a nonempty
+    /// `src` or the first source candidate, and remove embedded frames and
+    /// objects. The caller still handles asset packaging and sanitization.
     pub ready_for_epub: bool,
     /// Remove elements whose class / id / role strongly suggest they are
     /// navigation, ads, or other non-content.  Disabling this is one of the
     /// retry strategies when the first pass yields too little text.
     pub strip_unlikelys: bool,
     /// Use class-name / id heuristics (positive/negative word lists) to
-    /// adjust candidate scores.  Disabling is another retry strategy.
+    /// adjust candidate scores. Cleanup rules can still use class names.
     pub weight_classes: bool,
-    /// When `true`, preserve CSS class attributes on the output nodes
-    /// (subject to [`classes_to_preserve`][Self::classes_to_preserve]).
-    /// When `false`, all class attributes are stripped.
+    /// Preserve all CSS classes. When false, keep only the page marker
+    /// and [`classes_to_preserve`][Self::classes_to_preserve].
     pub keep_classes: bool,
     /// The set of class names that are *always* kept even when
     /// [`keep_classes`][Self::keep_classes] is `false`.  Readability's own
@@ -93,15 +93,16 @@ pub struct ExtractOptions {
     /// low content density (few commas, high link density, etc.).
     /// Disabling is the third retry strategy.
     pub clean_conditionally: bool,
-    /// Maximum number of scoring candidates to evaluate.  `0` means no limit.
+    /// Maximum elements passed to scoring per attempt. Zero means unlimited.
+    /// An over-limit attempt stops retries and returns the best earlier result
+    /// or metadata alone. This does not limit initial HTML parsing.
     pub max_elements_to_parse: u16,
     /// How many top-scoring candidate nodes to retain before picking the
     /// winner.  Higher values make the algorithm slightly more robust against
     /// mis-scored nodes.
     pub n_top_candidates: u16,
-    /// Minimum character count the extracted content must reach before it is
-    /// accepted.  If the first pass falls short, the algorithm retries with
-    /// progressively relaxed options.
+    /// Character count at which retries stop. If no attempt reaches it, the
+    /// longest meaningful result wins. Earlier attempts win ties.
     pub char_threshold: u16,
     /// An additive modifier applied to the link-density thresholds used in
     /// the "clean conditionally" pass.  Positive values make the filter

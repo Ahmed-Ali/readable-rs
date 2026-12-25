@@ -12,20 +12,16 @@ use logging_defs::*;
 use std::time::Duration;
 use std::time::Instant;
 
-/// A [`PerfListener`] that prints every span event to stdout.
-/// Useful during development; note that [`is_interested_in_span`][PerfListener::is_interested_in_span]
-/// currently returns `false`, so no events are emitted unless you
-/// implement your own listener.
+/// Optional timing information for the major extraction stages.
 pub struct PerfConsoleListener;
 
 impl PerfListener for PerfConsoleListener {
-    fn is_interested_in_span(&self, _span_id: u64) -> bool {
-        // _span_id == EXTRACT
-        false
+    fn is_interested_in_span(&self, span_id: u64) -> bool {
+        matches!(span_id, EXTRACT | PARSE_CONTENT | PREP_DOC | GET_METADATA)
     }
 
     fn on_span_start(&self, span_id: u64, _start_time: Instant) {
-        println!("Start of span: {}", name(span_id));
+        eprintln!("Start of span: {}", name(span_id));
     }
 
     fn on_check_point(
@@ -35,7 +31,7 @@ impl PerfListener for PerfConsoleListener {
         duration_since_last_checkpoint: Duration,
         point_label: &str,
     ) {
-        println!(
+        eprintln!(
             "Span: \"{}\" point: \"{}\": {} seconds",
             name(span_id),
             point_label,
@@ -44,11 +40,11 @@ impl PerfListener for PerfConsoleListener {
     }
 
     fn on_annotate(&self, span_id: u64, annotation: &str) {
-        println!("Span: \"{}\" annotation: \"{}\"", name(span_id), annotation);
+        eprintln!("Span: \"{}\" annotation: \"{}\"", name(span_id), annotation);
     }
 
     fn on_span_end(&self, span_id: u64, span_duration: Duration) {
-        println!(
+        eprintln!(
             "Span ended: \"{}\": {} seconds",
             name(span_id),
             span_duration.as_secs_f64()

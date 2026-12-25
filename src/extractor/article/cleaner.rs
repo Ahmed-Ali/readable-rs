@@ -5,7 +5,7 @@ mod utils;
 
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
-use crate::parser::{new_html_element, NodeExt, NodeRef};
+use crate::parser::{NodeExt, NodeRef, new_html_element};
 use crate::utils::*;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -21,7 +21,15 @@ pub static DEFAULT_ELEMENTS_TO_SCORE: LazyLock<HashSet<&'static str>> =
 // In the original algorithm, this is called: DIV_TO_P_ELEMS
 pub static CONTENT_BLOCK_ELEMENTS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
     vec![
-        "blockquote", "dl", "div", "img", "ol", "p", "pre", "table", "ul",
+        "blockquote",
+        "dl",
+        "div",
+        "img",
+        "ol",
+        "p",
+        "pre",
+        "table",
+        "ul",
     ]
 });
 
@@ -105,36 +113,21 @@ pub fn clean(
         }
 
         // Remove unlikely candidates
-        if strip_unlikely_candidates {
-            if let Some(n) = strip_unlikely_and_get_next(&unwrapped_node, match_string.as_str()) {
-                node = Some(n);
-                add_point_to_span_str!(
-                    logger,
-                    CONTENT_CLEANUP,
-                    "early_pass_in_strip_unlikely_candidates"
-                );
-                continue;
-            }
-
-            if let Some(role) = unwrapped_node.attr_value("role") {
-                if UNLIKELY_ROLES.contains(role.as_str()) {
-                    node = remove_and_get_next(&unwrapped_node);
-                    add_point_to_span_str!(
-                        logger,
-                        CONTENT_CLEANUP,
-                        "early_pass_in_unlikely_roles"
-                    );
-                    continue;
-                }
-            }
+        if strip_unlikely_candidates && is_unlikely_candidate(&unwrapped_node, &match_string) {
+            node = remove_and_get_next(&unwrapped_node);
+            add_point_to_span_str!(
+                logger,
+                CONTENT_CLEANUP,
+                "early_pass_in_strip_unlikely_candidates"
+            );
+            continue;
         }
 
         add_point_to_span_str!(logger, CONTENT_CLEANUP, "past_strip_unlikely_candidates");
         let node_name = unwrapped_node.element_name().unwrap_or_default();
 
         // Remove DIV, SECTION, and HEADER nodes without any content(e.g. text, image, video, or iframe).
-        if MUST_BE_NOT_EMPTY_TAGS.contains(node_name)
-            && is_element_without_content(&unwrapped_node)
+        if MUST_BE_NOT_EMPTY_TAGS.contains(node_name) && is_element_without_content(&unwrapped_node)
         {
             node = remove_and_get_next(&unwrapped_node);
             add_point_to_span_str!(

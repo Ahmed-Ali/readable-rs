@@ -3,19 +3,19 @@
 
 use crate::logging::logger::*;
 use crate::logging::logging_defs::*;
-use crate::parser::{NodeExt, NodeRef, new_html_element, parse_html};
+use crate::parser::{NodeExt, NodeRef, new_html_element};
 
 use regex::Regex;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 /// HTML phrasing-content tag names per the [HTML spec](https://html.spec.whatwg.org/multipage/dom.html#phrasing-content).
 pub static PHRASING_ELEMENTS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
         "abbr", "audio", "b", "bdo", "br", "button", "cite", "code", "data", "datalist", "dfn",
-        "em", "embed", "i", "img", "input", "kbd", "label", "mark", "math", "meter",
-        "noscript", "object", "output", "progress", "q", "ruby", "samp", "script", "select",
-        "small", "span", "strong", "sub", "sup", "textarea", "time", "var", "wbr",
+        "em", "embed", "i", "img", "input", "kbd", "label", "mark", "math", "meter", "noscript",
+        "object", "output", "progress", "q", "ruby", "samp", "script", "select", "s", "small",
+        "span", "u", "bdi", "time", "strong", "sub", "sup", "textarea", "var", "wbr",
     ])
 });
 
@@ -60,25 +60,26 @@ pub static HAS_CONTENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\S$").un
 /// Class / id tokens that suggest a node is *content* (article body, blog
 /// post, etc.).
 pub static POSITIVE_CLASSES_AND_IDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)article|body|content|entry|hentry|h-entry|main|page|pagination|post|text|blog|story").unwrap()
+    Regex::new(
+        r"(?i)article|body|content|entry|hentry|h-entry|main|page|pagination|post|text|blog|story",
+    )
+    .unwrap()
 });
 /// Class / id tokens that suggest a node is *non-content* (ads, sidebars,
 /// navigation, footers, etc.).
 pub static NEGATIVE_CLASSES_AND_IDS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)-ad-|hidden|^hid$| hid$| hid |^hid |banner|combx|comment|com-|contact|footer|gdpr|masthead|media|meta|outbrain|promo|related|scroll|share|shoutbox|sidebar|skyscraper|sponsor|shopping|tags|widget").unwrap()
 });
-pub static VIDEO_ATTRS_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)//(www\.)?((dailymotion|youtube|youtube-nocookie|player\.vimeo|v\.qq|bilibili|live\.bilibili)\.com|(archive|upload\.wikimedia)\.org|player\.twitch\.tv)").unwrap()
-});
 pub static SHARE_ELEMENTS_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(\b|_)(share|sharedaddy)(\b|_)").unwrap());
 pub static UNLIKELY_CANDIDATES_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)-ad-|ai2html|banner|breadcrumbs|combx|comment|community|cover-wrap|disqus|extra|footer|gdpr|header|legends|menu|related|remark|replies|rss|shoutbox|sidebar|skyscraper|social|sponsor|supplemental|ad-break|agegate|pagination|pager|popup|yom-remote").unwrap()
 });
-pub static MAYBE_A_CANDIDATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)and|article|body|column|content|main|mathjax|shadow").unwrap());
+pub static MAYBE_A_CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)and|article|body|column|content|main|mathjax|shadow").unwrap()
+});
 pub static TOKENIZE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[^A-Za-z0-9_]+").unwrap());
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").unwrap());
 pub static B64_DATA_URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^data:\s*([^\s;,]+)\s*;\s*base64\s*,").unwrap());
 pub static SRCSET_URL: LazyLock<Regex> =
@@ -91,13 +92,12 @@ pub static UNESCAPE_NAMED_ENTITIES: LazyLock<Regex> =
 pub static UNESCAPE_NUMERIC_ENTITIES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&#(?:x([0-9a-fA-F]+)|([0-9]+));").unwrap());
 pub static IMAGE_EXTENSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp|avif)").unwrap());
 pub static SRCSET_EXTENSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\.(jpg|jpeg|png|webp)\s+\d").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp|avif)\s+\d").unwrap());
 pub static SRC_EXTENSION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*\S+\.(jpg|jpeg|png|webp)\S*\s*$").unwrap());
-pub static SENTENCE_END: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\.( |$)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)^\s*\S+\.(jpg|jpeg|png|webp|avif)\S*\s*$").unwrap());
+pub static SENTENCE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.( |$)").unwrap());
 pub static CDATA_STRIP: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"<!\[CDATA\[|\]\]>").unwrap());
 pub static UNLIKELY_ROLES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
@@ -261,41 +261,38 @@ pub fn simplify_nested_elements(article_content: &NodeRef) {
     let mut node = Some(article_content.clone());
     while let Some(current) = node {
         let mut next = get_next_node(&current, false);
-        if current.parent().is_some() {
-            if let Some(name) = current.element_name() {
-                let name = name.to_lowercase();
-                let id_is_readability = current
-                    .attr_value("id")
-                    .map(|id| id.starts_with("readability"))
-                    .unwrap_or(false);
-                if (name == "div" || name == "section") && !id_is_readability {
-                    if is_element_without_content(&current) {
-                        next = remove_and_get_next(&current);
-                        node = next;
-                        continue;
-                    }
-                    if contains_single_tag_in_element(&current, "div")
-                        || contains_single_tag_in_element(&current, "section")
+        if current.parent().is_some()
+            && let Some(name) = current.element_name()
+        {
+            let name = name.to_lowercase();
+            let id_is_readability = current
+                .attr_value("id")
+                .map(|id| id.starts_with("readability"))
+                .unwrap_or(false);
+            if (name == "div" || name == "section") && !id_is_readability {
+                if is_element_without_content(&current) {
+                    next = remove_and_get_next(&current);
+                    node = next;
+                    continue;
+                }
+                if (contains_single_tag_in_element(&current, "div")
+                    || contains_single_tag_in_element(&current, "section"))
+                    && let Some(child) = current.element_children().first().cloned()
+                {
+                    if let (Some(parent_e), Some(child_e)) =
+                        (current.as_element(), child.as_element())
                     {
-                        if let Some(child) = current.element_children().get(0).cloned() {
-                            if let (Some(parent_e), Some(child_e)) =
-                                (current.as_element(), child.as_element())
-                            {
-                                for (attr_name, attr) in
-                                    parent_e.attributes.borrow().map.clone()
-                                {
-                                    child_e.attributes.borrow_mut().insert(
-                                        attr_name.local.to_string(),
-                                        attr.value.clone(),
-                                    );
-                                }
-                            }
-                            current.insert_before(child.clone());
-                            current.detach();
-                            node = Some(child);
-                            continue;
+                        for (attr_name, attr) in parent_e.attributes.borrow().map.clone() {
+                            child_e
+                                .attributes
+                                .borrow_mut()
+                                .insert(attr_name.local.to_string(), attr.value.clone());
                         }
                     }
+                    current.insert_before(child.clone());
+                    current.detach();
+                    node = Some(child);
+                    continue;
                 }
             }
         }
@@ -393,44 +390,38 @@ pub fn rename_tags_with_selector(node: &NodeRef, selector: &str, new_tag_name: &
 
 /// Return `true` if `node` is a whitespace-only text node or a `<br>`.
 pub fn is_whitespace_node(node: &NodeRef) -> bool {
-    if (node.as_text().is_some() && node.text_contents().trim().is_empty())
+    (node.as_text().is_some() && node.text_contents().trim().is_empty())
         || node.element_name() == Some("br")
-    {
-        return true;
-    }
-
-    false
 }
 
-/// Return `true` if `node` carries no meaningful content and can be safely
-/// pruned.  Void elements, phrasing content, and nodes with an `id` or
-/// `name` attribute are never considered empty (they may be referenced
-/// elsewhere).
-pub fn is_empty_node(node: &NodeRef, logger: &PerfLogger) -> bool {
-    // self closing tags, aren't expected to have any children
-    // and shouldn't be treated as empty
-    if let Some(name) = node.element_name() {
-        if SELF_CLOSING_TAGS.contains(name) {
-            return false;
-        }
-    }
+/// Media may carry the entire meaning of a paragraph or figure.
+pub fn has_media(node: &NodeRef) -> bool {
+    node.select_first("img[src], img[srcset], picture source[srcset], iframe, video, audio, object, embed, svg, math").is_ok()
+}
 
-    // phrasing elements should remain even if they are empty
-    if is_phrasing_content(node) {
+/// Keep table geometry and the interior of graphics, even without text.
+pub fn is_empty_node(node: &NodeRef) -> bool {
+    let Some(name) = node.element_name() else {
+        return false;
+    };
+    if SELF_CLOSING_TAGS.contains(name)
+        || matches!(
+            name,
+            "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "colgroup" | "figcaption"
+        )
+        || is_phrasing_content(node)
+        || REFERENCING_ATTRIBUTES
+            .iter()
+            .any(|attr| node.attr_value(attr).is_some())
+        || node
+            .ancestors()
+            .any(|n| matches!(n.element_name(), Some("svg" | "math" | "pre")))
+    {
         return false;
     }
-
-    // if the node has an id or name then this node
-    // can be potentially needed as a placeholder
-    for attr_name in REFERENCING_ATTRIBUTES {
-        if node.attr_value(attr_name).is_some() {
-            return false;
-        }
-    }
-
-    let txt = get_normalized_text_content(node, logger);
-
-    txt.trim().is_empty() && select_descendants(node, "img").is_empty()
+    node.text_contents().trim().is_empty()
+        && !has_media(node)
+        && node.select_first("td, th").is_err()
 }
 
 /// Return `true` if `node` is [phrasing content](https://html.spec.whatwg.org/multipage/dom.html#phrasing-content)
@@ -442,19 +433,15 @@ pub fn is_phrasing_content(node: &NodeRef) -> bool {
         return true;
     }
 
-    if let Some(name) = node.element_name() {
-        if PHRASING_ELEMENTS.contains(name) {
-            return true;
-        }
-    }
-    if (node.element_name() == Some("a")
-        || node.element_name() == Some("del")
-        || node.element_name() == Some("ins"))
-        && test_all_siblings(node.first_child(), is_phrasing_content)
+    if let Some(name) = node.element_name()
+        && PHRASING_ELEMENTS.contains(name)
     {
         return true;
     }
-    false
+    (node.element_name() == Some("a")
+        || node.element_name() == Some("del")
+        || node.element_name() == Some("ins"))
+        && test_all_siblings(node.first_child(), is_phrasing_content)
 }
 
 /// Return `true` if every sibling starting at `node` (inclusive) satisfies
@@ -513,7 +500,7 @@ pub fn contains_single_tag_in_element(node: &NodeRef, tag_name: &str) -> bool {
         }
     }
     // There should be exactly 1 element child with given tag
-    if elements.len() != 1 || elements.get(0).unwrap().element_name() != Some(tag_name) {
+    if elements.len() != 1 || elements.first().unwrap().element_name() != Some(tag_name) {
         return false;
     }
 
@@ -561,16 +548,6 @@ where
     false
 }
 
-/// Collect all descendants of `container` matching *any* of the given
-/// CSS selectors into a single flat `Vec`.
-pub fn concate_nodes_with_selectors(container: &NodeRef, selectors: Vec<&str>) -> Vec<NodeRef> {
-    let mut res = vec![];
-    for s in selectors {
-        res.extend(select_descendants(container, s));
-    }
-    res
-}
-
 /// Walk up the parent chain from `node` and collect ancestors into a `Vec`
 /// (nearest ancestor first).  Stop after `max_depth` levels; pass `0` to
 /// collect all ancestors up to the root.
@@ -612,10 +589,10 @@ pub fn get_link_density(node: &NodeRef, logger: &PerfLogger) -> f64 {
     add_point_to_span_str!(logger, GET_LINK_DENSITY, "sum_link_text_lengths_begin");
     for a in select_descendants(node, "a") {
         let mut coefficient = 1.0;
-        if let Some(href) = a.attr_value("href") {
-            if href.trim().starts_with('#') {
-                coefficient = 0.3;
-            }
+        if let Some(href) = a.attr_value("href")
+            && href.trim().starts_with('#')
+        {
+            coefficient = 0.3;
         }
         link_length += get_normalized_text_length(&a, logger) as f64 * coefficient;
     }
@@ -671,13 +648,7 @@ pub fn normalize_text(src: &str) -> String {
 pub fn matches_ad_or_loading(text: &str) -> bool {
     fn is_loading_word(s: &str) -> bool {
         let lowered = s.to_lowercase();
-        let bases = [
-            "loading",
-            "正在加载",
-            "загрузка",
-            "chargement",
-            "cargando",
-        ];
+        let bases = ["loading", "正在加载", "загрузка", "chargement", "cargando"];
         for base in bases {
             if lowered == base {
                 return true;
@@ -698,8 +669,7 @@ pub fn matches_ad_or_loading(text: &str) -> bool {
         let lowered = s.to_lowercase();
         matches!(
             lowered.as_str(),
-            "ad"
-                | "advertising"
+            "ad" | "advertising"
                 | "advertisement"
                 | "pub"
                 | "publicite"
@@ -755,7 +725,8 @@ fn is_ascii_whitespace(ch: char) -> bool {
 }
 
 fn is_preserved_unicode_space(ch: char) -> bool {
-    matches!(ch,
+    matches!(
+        ch,
         '\u{00A0}' | // NO-BREAK SPACE
         '\u{1680}' | // OGHAM SPACE MARK
         '\u{2000}' | '\u{2001}' | '\u{2002}' | '\u{2003}' | '\u{2004}' |
@@ -763,7 +734,7 @@ fn is_preserved_unicode_space(ch: char) -> bool {
         '\u{200A}' | // EN/EM/THIN/HAIR spaces
         '\u{202F}' | // NARROW NO-BREAK SPACE
         '\u{205F}' | // MEDIUM MATHEMATICAL SPACE
-        '\u{3000}'   // IDEOGRAPHIC SPACE
+        '\u{3000}' // IDEOGRAPHIC SPACE
     )
 }
 
@@ -775,6 +746,9 @@ fn is_preserved_unicode_space(ch: char) -> bool {
 /// are a subset of `text_a`'s; `0.0` means no overlap.  Used to detect
 /// when an `<h1>` / `<h2>` duplicates the page title.
 pub fn text_similarity(text_a: &str, text_b: &str) -> f64 {
+    if !text_a.trim().is_empty() && normalize_text(text_a.trim()) == normalize_text(text_b.trim()) {
+        return 1.0;
+    }
     let tokens_a: HashSet<String> = TOKENIZE_REGEX
         .split(&text_a.to_lowercase())
         .filter(|s| !s.is_empty())
@@ -791,10 +765,13 @@ pub fn text_similarity(text_a: &str, text_b: &str) -> f64 {
     }
 
     let uniq_tokens_b: Vec<&String> = tokens_b.iter().filter(|t| !tokens_a.contains(*t)).collect();
-    let uniq_len: usize = uniq_tokens_b.iter().map(|s| s.len()).sum::<usize>()
+    let uniq_len: usize = uniq_tokens_b
+        .iter()
+        .map(|s| s.chars().count())
+        .sum::<usize>()
         + uniq_tokens_b.len().saturating_sub(1);
-    let total_len: usize =
-        tokens_b.iter().map(|s| s.len()).sum::<usize>() + tokens_b.len().saturating_sub(1);
+    let total_len: usize = tokens_b.iter().map(|s| s.chars().count()).sum::<usize>()
+        + tokens_b.len().saturating_sub(1);
     let distance_b = uniq_len as f64 / total_len as f64;
     1.0 - distance_b
 }
@@ -807,16 +784,17 @@ pub fn unescape_html_entities(value: &str) -> String {
         return value.to_string();
     }
 
-    let replaced = UNESCAPE_NAMED_ENTITIES.replace_all(value, |caps: &regex::Captures| {
-        match caps.get(0).map(|m| m.as_str()).unwrap_or_default() {
-            "&quot;" => "\"",
-            "&amp;" => "&",
-            "&apos;" => "'",
-            "&lt;" => "<",
-            "&gt;" => ">",
-            _ => "",
-        }
-    });
+    let replaced =
+        UNESCAPE_NAMED_ENTITIES.replace_all(value, |caps: &regex::Captures| {
+            match caps.get(0).map(|m| m.as_str()).unwrap_or_default() {
+                "&quot;" => "\"",
+                "&amp;" => "&",
+                "&apos;" => "'",
+                "&lt;" => "<",
+                "&gt;" => ">",
+                _ => "",
+            }
+        });
 
     let replaced = UNESCAPE_NUMERIC_ENTITIES.replace_all(&replaced, |caps: &regex::Captures| {
         let num = if let Some(hex) = caps.get(1) {
@@ -843,15 +821,7 @@ pub fn unescape_html_entities(value: &str) -> String {
 /// non-breaking spaces.  Content inside `<pre>`, `<code>`, `<textarea>`,
 /// `<script>`, `<style>`, `<svg>`, and `<math>` is left untouched.
 pub fn normalize_text_nodes(root: &NodeRef) {
-    let skip_tags = [
-        "pre",
-        "code",
-        "textarea",
-        "script",
-        "style",
-        "svg",
-        "math",
-    ];
+    let skip_tags = ["pre", "code", "textarea", "script", "style", "svg", "math"];
     let nodes: Vec<_> = root.descendants().collect();
     for n in nodes {
         if let Some(text) = n.as_text() {
@@ -866,16 +836,16 @@ pub fn normalize_text_nodes(root: &NodeRef) {
                 continue;
             }
             let current = text.borrow().to_string();
-            if let Some(next) = n.next_sibling() {
-                if let Some(next_text) = next.as_text() {
-                    let merged = format!("{}{}", current, next_text.borrow());
-                    let normalized = normalize_text_preserve_nbsp(merged.as_str());
-                    let new_node = NodeRef::new_text(normalized);
-                    n.insert_after(new_node);
-                    n.detach();
-                    next.detach();
-                    continue;
-                }
+            if let Some(next) = n.next_sibling()
+                && let Some(next_text) = next.as_text()
+            {
+                let merged = format!("{}{}", current, next_text.borrow());
+                let normalized = normalize_text_preserve_nbsp(merged.as_str());
+                let new_node = NodeRef::new_text(normalized);
+                n.insert_after(new_node);
+                n.detach();
+                next.detach();
+                continue;
             }
             let normalized = normalize_text_preserve_nbsp(current.as_str());
             if normalized.trim().is_empty() {
@@ -894,36 +864,32 @@ pub fn normalize_text_nodes(root: &NodeRef) {
                         }
                         if let Some(prev_text) = prev_node.as_text() {
                             let mut prev_val = prev_text.borrow().to_string();
-                            if let Some(last) = prev_val.chars().last() {
-                                if is_phrasing_content(&prev_node)
-                                    && !is_ascii_whitespace(last)
-                                    && !is_preserved_unicode_space(last)
-                                {
-                                    prev_val.push(' ');
-                                    let new_prev =
-                                        NodeRef::new_text(normalize_text_preserve_nbsp(
-                                            prev_val.as_str(),
-                                        ));
-                                    prev_node.insert_before(new_prev);
-                                    prev_node.detach();
-                                }
+                            if let Some(last) = prev_val.chars().last()
+                                && is_phrasing_content(&prev_node)
+                                && !is_ascii_whitespace(last)
+                                && !is_preserved_unicode_space(last)
+                            {
+                                prev_val.push(' ');
+                                let new_prev = NodeRef::new_text(normalize_text_preserve_nbsp(
+                                    prev_val.as_str(),
+                                ));
+                                prev_node.insert_before(new_prev);
+                                prev_node.detach();
                             }
                         }
                         if let Some(next_text) = next_node.as_text() {
                             let mut next_val = next_text.borrow().to_string();
-                            if let Some(first) = next_val.chars().next() {
-                                if is_phrasing_content(&next_node)
-                                    && !is_ascii_whitespace(first)
-                                    && !is_preserved_unicode_space(first)
-                                {
-                                    next_val.insert(0, ' ');
-                                    let new_next =
-                                        NodeRef::new_text(normalize_text_preserve_nbsp(
-                                            next_val.as_str(),
-                                        ));
-                                    next_node.insert_before(new_next);
-                                    next_node.detach();
-                                }
+                            if let Some(first) = next_val.chars().next()
+                                && is_phrasing_content(&next_node)
+                                && !is_ascii_whitespace(first)
+                                && !is_preserved_unicode_space(first)
+                            {
+                                next_val.insert(0, ' ');
+                                let new_next = NodeRef::new_text(normalize_text_preserve_nbsp(
+                                    next_val.as_str(),
+                                ));
+                                next_node.insert_before(new_next);
+                                next_node.detach();
                             }
                         }
                     }
@@ -931,42 +897,38 @@ pub fn normalize_text_nodes(root: &NodeRef) {
                         if is_phrasing_content(&next_node) {
                             if let Some(next_text) = next_node.as_text() {
                                 let mut next_val = next_text.borrow().to_string();
-                                if let Some(first) = next_val.chars().next() {
-                                    if !is_ascii_whitespace(first)
-                                        && !is_preserved_unicode_space(first)
-                                    {
-                                        next_val.insert(0, ' ');
-                                        let new_next = NodeRef::new_text(
-                                            normalize_text_preserve_nbsp(next_val.as_str()),
-                                        );
-                                        next_node.insert_before(new_next);
-                                        next_node.detach();
-                                    }
+                                if let Some(first) = next_val.chars().next()
+                                    && !is_ascii_whitespace(first)
+                                    && !is_preserved_unicode_space(first)
+                                {
+                                    next_val.insert(0, ' ');
+                                    let new_next = NodeRef::new_text(normalize_text_preserve_nbsp(
+                                        next_val.as_str(),
+                                    ));
+                                    next_node.insert_before(new_next);
+                                    next_node.detach();
                                 }
                             } else {
                                 next_node.insert_before(NodeRef::new_text(" "));
                             }
                         }
                     }
-                    (Some(prev_node), None) => {
-                        if is_phrasing_content(&prev_node) {
-                            if let Some(prev_text) = prev_node.as_text() {
-                                let mut prev_val = prev_text.borrow().to_string();
-                                if let Some(last) = prev_val.chars().last() {
-                                    if !is_ascii_whitespace(last)
-                                        && !is_preserved_unicode_space(last)
-                                    {
-                                        prev_val.push(' ');
-                                        let new_prev = NodeRef::new_text(
-                                            normalize_text_preserve_nbsp(prev_val.as_str()),
-                                        );
-                                        prev_node.insert_before(new_prev);
-                                        prev_node.detach();
-                                    }
-                                }
-                            } else {
-                                prev_node.insert_after(NodeRef::new_text(" "));
+                    (Some(prev_node), None) if is_phrasing_content(&prev_node) => {
+                        if let Some(prev_text) = prev_node.as_text() {
+                            let mut prev_val = prev_text.borrow().to_string();
+                            if let Some(last) = prev_val.chars().last()
+                                && !is_ascii_whitespace(last)
+                                && !is_preserved_unicode_space(last)
+                            {
+                                prev_val.push(' ');
+                                let new_prev = NodeRef::new_text(normalize_text_preserve_nbsp(
+                                    prev_val.as_str(),
+                                ));
+                                prev_node.insert_before(new_prev);
+                                prev_node.detach();
                             }
+                        } else {
+                            prev_node.insert_after(NodeRef::new_text(" "));
                         }
                     }
                     _ => {}
@@ -974,7 +936,6 @@ pub fn normalize_text_nodes(root: &NodeRef) {
                 n.detach();
                 continue;
             }
-            let normalized = normalized;
             if normalized != current {
                 let new_node = NodeRef::new_text(normalized);
                 n.insert_after(new_node);
@@ -1024,236 +985,14 @@ pub fn node_contains_any_tag_of(node: &NodeRef, look_up_tag_names: &[&str]) -> b
     false
 }
 
-/// convert images and figures that have properties like data-src into images that can be loaded without JS
-pub fn fix_lazy_images(node: &NodeRef) {
-    apply(node, &["img", "picture", "figure"], |n, tag_name| {
-        let src = n.attr_value("src");
-        if let Some(src_val) = src.clone() {
-            if let Some(caps) = B64_DATA_URL.captures(src_val.as_str()) {
-                let mime = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
-                if mime != "image/svg+xml" {
-                    let mut src_could_be_removed = false;
-                    if let Some(e) = n.as_element() {
-                        for (name, attr) in e.attributes.borrow().clone().map {
-                            if name.local.to_string() == "src" {
-                                continue;
-                            }
-                            if IMAGE_EXTENSION.is_match(attr.value.as_str()) {
-                                src_could_be_removed = true;
-                                break;
-                            }
-                        }
-                    }
-                    if src_could_be_removed {
-                        let b64starts = caps.get(0).map(|m| m.as_str().len()).unwrap_or(0);
-                        let b64length = src_val.len().saturating_sub(b64starts);
-                        if b64length < 133 {
-                            if let Some(e) = n.as_element() {
-                                e.attributes.borrow_mut().remove("src");
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        let src = n.attr_value("src");
-        let srcset = n.attr_value("srcset");
-        let class_name = n.attr_value("class").unwrap_or_default().to_lowercase();
-
-        if (src.is_some() || (srcset.is_some() && srcset.as_deref() != Some("null")))
-            && !class_name.contains("lazy")
-        {
-            return;
-        }
-
-        if let Some(e) = n.as_element() {
-            let mut tmp: HashMap<String, String> = HashMap::new();
-            for (name, attr) in e.attributes.borrow().clone().map {
-                let local_name = name.local.to_string();
-                if local_name == "src" || local_name == "srcset" || local_name == "alt" {
-                    continue;
-                }
-
-                let copy_to_attr: Option<&str> = if SRCSET_EXTENSION.is_match(attr.value.as_str()) {
-                    Some("srcset")
-                } else if SRC_EXTENSION.is_match(attr.value.as_str()) {
-                    Some("src")
-                } else {
-                    None
-                };
-
-                if let Some(copy_to_attr) = copy_to_attr {
-                    if tag_name == "img" || tag_name == "picture" {
-                        tmp.insert(copy_to_attr.to_string(), attr.value.clone());
-                    } else if tag_name == "figure"
-                        && n.select_first("img").is_err()
-                        && n.select_first("picture").is_err()
-                    {
-                        let img = new_html_element("img");
-                        img.as_element()
-                            .unwrap()
-                            .attributes
-                            .borrow_mut()
-                            .insert(copy_to_attr, attr.value.clone());
-                        n.append(img);
-                    }
-                }
-            }
-
-            for (name, value) in tmp {
-                e.attributes.borrow_mut().insert(name, value);
-            }
-        }
-    });
-}
-
-fn is_single_image(node: &NodeRef) -> bool {
-    let mut current = node.clone();
-    loop {
-        if current.element_name() == Some("img") {
-            return true;
-        }
-        let children = current.element_children();
-        if children.len() != 1 || !current.text_contents().trim().is_empty() {
-            return false;
-        }
-        current = children[0].clone();
-    }
-}
-
-/// Replace JS-dependent image placeholders with their `<noscript>` fallbacks.
-///
-/// Two passes are performed:
-/// 1. Any `<img>` that has no recognised image attribute (`src`, `srcset`,
-///    `data-src`, `data-srcset`, or an attribute whose value looks like an
-///    image URL) is removed entirely.
-/// 2. Each `<noscript>` that contains exactly one image is parsed; if the
-///    preceding sibling is also a single-image wrapper the placeholder is
-///    replaced with the noscript image, inheriting any `src`/`srcset` from
-///    the old placeholder under a `data-old-*` key.
-pub fn unwrap_noscript_images(doc: &NodeRef) {
-    let imgs = select_descendants(doc, "img");
-    for img in imgs {
-        if let Some(e) = img.as_element() {
-            let mut has_image_attr = false;
-            for (name, attr) in e.attributes.borrow().clone().map {
-                let local = name.local.to_string();
-                match local.as_str() {
-                    "src" | "srcset" | "data-src" | "data-srcset" => {
-                        has_image_attr = true;
-                        break;
-                    }
-                    _ => {
-                        if IMAGE_EXTENSION.is_match(attr.value.as_str()) {
-                            has_image_attr = true;
-                            break;
-                        }
-                    }
-                }
-            }
-            if !has_image_attr {
-                img.detach();
-            }
-        }
-    }
-
-    let noscripts = select_descendants(doc, "noscript");
-    for noscript in noscripts {
-        if !is_single_image(&noscript) {
-            continue;
-        }
-        let inner = noscript.inner_html();
-        let tmp = parse_html(format!("<div>{}</div>", inner).as_str());
-        let new_img = tmp.select_first("img").ok().map(|n| n.as_node().clone());
-        if new_img.is_none() {
-            continue;
-        }
-
-        if let Some(prev_element) = noscript.previous_element_sibling() {
-            if is_single_image(&prev_element) {
-                let mut prev_img = prev_element.clone();
-                if prev_img.element_name() != Some("img") {
-                    if let Ok(img) = prev_element.select_first("img") {
-                        prev_img = img.as_node().clone();
-                    }
-                }
-
-                if let (Some(prev_e), Some(new_e)) =
-                    (prev_img.as_element(), new_img.clone().unwrap().as_element())
-                {
-                    for (name, attr) in prev_e.attributes.borrow().clone().map {
-                        if attr.value.is_empty() {
-                            continue;
-                        }
-                        let local = name.local.to_string();
-                        let should_copy = local == "src"
-                            || local == "srcset"
-                            || IMAGE_EXTENSION.is_match(attr.value.as_str());
-                        if !should_copy {
-                            continue;
-                        }
-                        if let Some(existing) = new_e.attributes.borrow().get(local.as_str()) {
-                            if existing == attr.value.as_str() {
-                                continue;
-                            }
-                        }
-                        let mut attr_name = local.clone();
-                        if new_e.attributes.borrow().contains(local.as_str()) {
-                            attr_name = format!("data-old-{}", local);
-                        }
-                        new_e
-                            .attributes
-                            .borrow_mut()
-                            .insert(attr_name.as_str(), attr.value.clone());
-                    }
-                }
-
-                let new_img_node = new_img.unwrap();
-                prev_element.insert_after(new_img_node);
-                prev_element.detach();
-            }
-        }
-    }
-}
-
-/// Return `true` if `node` (an `<embed>`, `<object>`, or `<iframe>`) looks
-/// like an embedded video from a known provider (YouTube, Vimeo, Dailymotion,
-/// etc.).  Such embeds are preserved even though they would otherwise be
-/// stripped as non-content.
-pub fn is_possibly_useful_video_node(node: &NodeRef, tag: &str) -> bool {
-    if tag != "embed" && tag != "object" && tag != "iframe" {
-        return false;
-    }
-
-    if let Some(e) = node.as_element() {
-        // If this embed has attribute that matches video regex, don't delete it.
-        for (_, attr) in e.attributes.borrow().clone().map {
-            if VIDEO_ATTRS_REGEX.is_match(attr.value.as_str()) {
-                return true;
-            }
-        }
-
-        // For embed with <object> tag, check inner HTML as well.
-        if node.element_name() == Some("object")
-            && VIDEO_ATTRS_REGEX.is_match(node.inner_html().as_str())
-        {
-            return true;
-        }
-    }
-
-    false
-}
-
-/// If `node` is an unlikely content candidate (its role or class/id string
-/// matches the unlikely regex and does *not* also match the "maybe a
-/// candidate" exception list), detach it and return the next DFS node.
-/// Otherwise return `None` (the node is kept).
-pub fn strip_unlikely_and_get_next(node: &NodeRef, matching_str: &str) -> Option<NodeRef> {
-    if let Some(role) = node.attr_value("role") {
-        if UNLIKELY_ROLES.contains(role.as_str()) {
-            return remove_and_get_next(node);
-        }
+/// Decide whether to skip this subtree independently of whether a
+/// subsequent node exists in the traversal.
+pub fn is_unlikely_candidate(node: &NodeRef, matching_str: &str) -> bool {
+    if node
+        .attr_value("role")
+        .is_some_and(|role| UNLIKELY_ROLES.contains(role.as_str()))
+    {
+        return true;
     }
     // A heading is never a container of page chrome, whatever its class says:
     // sites name their in-article headings "header-anchor" and the like.
@@ -1263,18 +1002,13 @@ pub fn strip_unlikely_and_get_next(node: &NodeRef, matching_str: &str) -> Option
         node.element_name(),
         Some("h1") | Some("h2") | Some("h3") | Some("h4") | Some("h5") | Some("h6")
     );
-    if !is_heading
+    !is_heading
         && UNLIKELY_CANDIDATES_REGEX.is_match(matching_str)
         && !MAYBE_A_CANDIDATE.is_match(matching_str)
         && !has_ancestor_tag(node, "table", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH)
         && !has_ancestor_tag(node, "code", DEFAULT_MAX_ANCESTORS_LOOKUP_DEPTH)
         && node.element_name() != Some("body")
         && node.element_name() != Some("a")
-    {
-        // Remove unlikely candidate
-        return remove_and_get_next(node);
-    }
-    None
 }
 
 /// Detach every descendant of `container` with tag `tag_name` for which
@@ -1341,10 +1075,10 @@ pub fn resolve_base_uri(doc_uri: &str, base_path: &str) -> String {
     if base_path.is_empty() {
         return doc_uri.to_string();
     }
-    if let Ok(parsed_url) = url::Url::parse(doc_uri) {
-        if let Ok(base) = parsed_url.join(base_path) {
-            return base.to_string();
-        }
+    if let Ok(parsed_url) = url::Url::parse(doc_uri)
+        && let Ok(base) = parsed_url.join(base_path)
+    {
+        return base.to_string();
     }
     base_path.to_string()
 }
@@ -1356,6 +1090,15 @@ pub fn to_absolute_uri(uri: &str, doc_uri: &str, base_path: &str) -> String {
     // Leave hash links alone if the base_path is empty
     // or if it not a relative uri
     let uri = uri.trim();
+    // Normalize legacy Windows drive separators in absolute file URLs.
+    if uri
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:///"))
+        && uri.as_bytes().get(8).is_some_and(u8::is_ascii_alphabetic)
+        && uri.get(9..11) == Some("|/")
+    {
+        return uri.replacen('|', ":", 1);
+    }
     if let Ok(parsed) = url::Url::parse(uri) {
         return parsed.into();
     }
@@ -1367,10 +1110,10 @@ pub fn to_absolute_uri(uri: &str, doc_uri: &str, base_path: &str) -> String {
         return String::from(uri);
     }
 
-    if let Ok(parsed_url) = url::Url::parse(base_uri.as_str()) {
-        if let Ok(parsed_url) = parsed_url.join(uri) {
-            return parsed_url.into();
-        }
+    if let Ok(parsed_url) = url::Url::parse(base_uri.as_str())
+        && let Ok(parsed_url) = parsed_url.join(uri)
+    {
+        return parsed_url.into();
     }
 
     uri.to_string()
@@ -1378,21 +1121,19 @@ pub fn to_absolute_uri(uri: &str, doc_uri: &str, base_path: &str) -> String {
 
 /// Resolve each URL in a `srcset` attribute against the document base.
 fn resolve_srcset(srcset: &str, doc_uri: &str, base_path: &str) -> String {
-    let mut out = String::new();
-    for caps in SRCSET_URL.captures_iter(srcset) {
-        let url = caps.get(1).map(|m| m.as_str()).unwrap_or_default();
-        let descriptor = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-        let trailing = caps.get(3).map(|m| m.as_str()).unwrap_or("");
-        let absolute = to_absolute_uri(url, doc_uri, base_path);
-        out.push_str(absolute.as_str());
-        out.push_str(descriptor);
-        out.push_str(trailing);
-    }
-    if out.is_empty() {
-        srcset.to_string()
-    } else {
-        out
-    }
+    // Replacing matches in place preserves separators, including whitespace
+    // between candidates and commas inside data URLs.
+    SRCSET_URL
+        .replace_all(srcset, |caps: &regex::Captures| {
+            let absolute = to_absolute_uri(&caps[1], doc_uri, base_path);
+            format!(
+                "{}{}{}",
+                absolute,
+                caps.get(2).map_or("", |m| m.as_str()),
+                &caps[3]
+            )
+        })
+        .into_owned()
 }
 
 /// Rewrite all relative URLs in `<a>`, `<img>`, `<picture>`, `<figure>`,
@@ -1413,11 +1154,7 @@ pub fn replace_relative_urls_with_absolute(node: &NodeRef, doc_uri: &str, base_p
                 let mut single_text_child = false;
                 for child in link.children() {
                     child_count += 1;
-                    if child_count == 1 && child.as_text().is_some() {
-                        single_text_child = true;
-                    } else {
-                        single_text_child = false;
-                    }
+                    single_text_child = child_count == 1 && child.as_text().is_some();
                 }
 
                 if !preserve_attrs && child_count == 1 && single_text_child {
@@ -1428,16 +1165,16 @@ pub fn replace_relative_urls_with_absolute(node: &NodeRef, doc_uri: &str, base_p
                 }
 
                 let container = new_html_element("span");
-                if preserve_attrs {
-                    if let (Some(src), Some(dst)) = (link.as_element(), container.as_element()) {
-                        for (attr_name, attr) in src.attributes.borrow().map.clone() {
-                            if attr_name.local.to_string() == "href" {
-                                continue;
-                            }
-                            dst.attributes
-                                .borrow_mut()
-                                .insert(attr_name.local.to_string(), attr.value.clone());
+                if preserve_attrs
+                    && let (Some(src), Some(dst)) = (link.as_element(), container.as_element())
+                {
+                    for (attr_name, attr) in src.attributes.borrow().map.clone() {
+                        if attr_name.local.to_string() == "href" {
+                            continue;
                         }
+                        dst.attributes
+                            .borrow_mut()
+                            .insert(attr_name.local.to_string(), attr.value.clone());
                     }
                 }
                 while let Some(child) = link.first_child() {
@@ -1456,11 +1193,11 @@ pub fn replace_relative_urls_with_absolute(node: &NodeRef, doc_uri: &str, base_p
             }
 
             if href.starts_with('#') {
-                if let Some(id) = link.attr_value("id") {
-                    if href == format!("#{}", id) {
-                        replace_link(&link, true);
-                        continue;
-                    }
+                if let Some(id) = link.attr_value("id")
+                    && href == format!("#{}", id)
+                {
+                    replace_link(&link, true);
+                    continue;
                 }
                 let absolute = to_absolute_uri(href.as_str(), doc_uri, base_path);
                 if let Some(e) = link.as_element() {
@@ -1538,12 +1275,17 @@ mod tests {
             "<div class=\"header-anchor-post\">chrome</div></div>",
         ));
         let heading = doc.select_first("h2").unwrap();
-        assert!(strip_unlikely_and_get_next(heading.as_node(), "header-anchor-post ").is_none());
+        assert!(!is_unlikely_candidate(
+            heading.as_node(),
+            "header-anchor-post "
+        ));
         assert!(heading.as_node().parent().is_some());
 
         let chrome = doc.select_first("div.header-anchor-post").unwrap();
-        strip_unlikely_and_get_next(chrome.as_node(), "header-anchor-post ");
-        assert!(chrome.as_node().parent().is_none());
+        assert!(is_unlikely_candidate(
+            chrome.as_node(),
+            "header-anchor-post "
+        ));
     }
 
     // --- 4c: B64_DATA_URL and SRCSET_URL regex correctness ---
@@ -1571,7 +1313,10 @@ mod tests {
         let input = "https://example.com/img.png 2x";
         let caps: Vec<_> = SRCSET_URL.captures_iter(input).collect();
         assert!(!caps.is_empty(), "SRCSET_URL should match a srcset entry");
-        assert_eq!(caps[0].get(1).unwrap().as_str(), "https://example.com/img.png");
+        assert_eq!(
+            caps[0].get(1).unwrap().as_str(),
+            "https://example.com/img.png"
+        );
         assert_eq!(caps[0].get(2).unwrap().as_str().trim(), "2x");
     }
 
@@ -2062,16 +1807,15 @@ nothing special in here
         if !href.starts_with('#') && !href.starts_with(doc_uri) {
             return false;
         }
-        if let Some(id) = node.attr_value("id") {
-            if href.is_empty()
+        if let Some(id) = node.attr_value("id")
+            && (href.is_empty()
                 || id == href[1..]
                 || (href.starts_with(doc_uri)
             // account for the hash
             && href.len() > doc_uri.len() + 1
-            && id == href[doc_uri.len() + 1..])
-            {
-                return true;
-            }
+            && id == href[doc_uri.len() + 1..]))
+        {
+            return true;
         }
 
         false

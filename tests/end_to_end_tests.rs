@@ -11,6 +11,7 @@ mod tests {
     use std::fs::File;
     use std::io::Read;
     use std::path::Path;
+    use std::sync::LazyLock;
     use test_generator::test_resources;
 
     #[derive(Serialize, Deserialize, Debug)]
@@ -22,6 +23,8 @@ mod tests {
         #[serde(default)]
         pub dir: Option<String>,
         #[serde(default)]
+        pub lang: Option<String>,
+        #[serde(default)]
         pub site_name: Option<String>,
         #[serde(default)]
         pub excerpt: Option<String>,
@@ -32,11 +35,43 @@ mod tests {
     const TEST_TEXTURE_DIR: &str = "./";
 
     fn collapse_whitespace(input: &str) -> String {
-        return regex::Regex::new(r"\s+")
+        static SPACES: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"\s+").unwrap());
+        SPACES.replace_all(input, " ").trim().to_string()
+    }
+
+    // The prose comparison ignores whitespace-only subtrees. Compare media and
+    // table structure independently, including elements inside textless wrappers.
+    fn content_structure(root: &NodeRef, expected: bool) -> Vec<(String, Vec<Option<String>>)> {
+        root.select("img, picture, picture > source, iframe, video, video > source, audio[src], audio > source, object, embed, svg, math, figure, figcaption, table, tr, td, th, hr, br")
             .unwrap()
-            .replace_all(input, " ")
-            .trim()
-            .to_string();
+            // Some references include empty placeholders after a widget was removed.
+            .filter(|e| e.as_node().element_name() != Some("figure") || e.as_node().first_element_child().is_some() || !e.text_contents().trim().is_empty())
+            .map(|element| {
+                let node = element.as_node();
+                let tag = node.element_name().unwrap();
+                let attributes: &[&str] = match tag {
+                    "img" => &["src", "srcset", "alt"],
+                    "source" => &["src", "srcset", "type"],
+                    "iframe" | "audio" | "embed" => &["src"],
+                    "video" => &["src", "poster"],
+                    "object" => &["data"],
+                    "td" | "th" => &["rowspan", "colspan"],
+                    "br" | "hr" => &["id"],
+                    _ => &[],
+                };
+                let values = attributes.iter().map(|&name| {
+                    // Some reference HTML leaves the real URL in data-src.
+                    // Require the extractor to make it usable without JavaScript.
+                    if expected && tag == "img" && name == "src" {
+                        node.attr_value(name).or_else(|| node.attr_value("data-src"))
+                    } else {
+                        node.attr_value(name)
+                    }
+                }).collect();
+                (tag.to_owned(), values)
+            })
+            .collect()
     }
 
     fn equal_trees(expected: &NodeRef, actual: &NodeRef) -> bool {
@@ -124,14 +159,8 @@ mod tests {
                 .filter(|n| !n.text_contents().trim().is_empty())
                 .collect::<Vec<_>>();
             if expected_children.len() != actual_children.len() {
-                let expected_names = expected_children
-                    .iter()
-                    .map(|n| summarize(n))
-                    .collect::<Vec<_>>();
-                let actual_names = actual_children
-                    .iter()
-                    .map(|n| summarize(n))
-                    .collect::<Vec<_>>();
+                let expected_names = expected_children.iter().map(&summarize).collect::<Vec<_>>();
+                let actual_names = actual_children.iter().map(&summarize).collect::<Vec<_>>();
                 println!(
                     "Failed: child counts don't match at {}: {:#?} vs {:#?}\nExpected: {:?}\nActual: {:?}",
                     path,
@@ -184,24 +213,54 @@ mod tests {
 
         let e_root = document_root(&e_norm);
         let a_root = document_root(&a_norm);
+        // Indentation and blank lines in code are significant, even when
+        // highlighting splits the source into individual spans.
+        let code_blocks = |root: &NodeRef| {
+            root.select("pre")
+                .unwrap()
+                .map(|code| {
+                    (
+                        code.text_contents(),
+                        code.as_node().select("br").unwrap().count(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(code_blocks(&e_root), code_blocks(&a_root));
+        let expected_structure = content_structure(&e_root, true);
+        let actual_structure = content_structure(&a_root, false);
+        for (index, (expected, actual)) in
+            expected_structure.iter().zip(&actual_structure).enumerate()
+        {
+            assert_eq!(
+                expected, actual,
+                "Media or table structure at index {index}"
+            );
+        }
+        assert_eq!(
+            expected_structure.len(),
+            actual_structure.len(),
+            "Media or table element count"
+        );
         equal_trees(&e_root, &a_root)
     }
 
     fn test(resource: &str) {
         let source = get_source_from_dir(resource);
-        let mut options = ExtractOptions::default();
-        options.keep_classes = false;
+        let mut options = ExtractOptions {
+            keep_classes: false,
+            ..Default::default()
+        };
 
         options.classes_to_preserve.insert(String::from("caption"));
-        let result = extract(
-            source.as_str(),
-            "http://fakehost/test/page.html",
-            options,
-        );
+        let result = extract(source.as_str(), "http://fakehost/test/page.html", options);
         let metadata = get_expected_metadata_from_dir(resource);
         assert_eq!(result.title, metadata.title);
         assert_eq!(result.by_line, metadata.byline.unwrap_or_default());
         assert_eq!(result.dir, metadata.dir.unwrap_or_default());
+        if let Some(lang) = metadata.lang {
+            assert_eq!(result.lang, lang);
+        }
         assert_eq!(result.sitename, metadata.site_name.unwrap_or_default());
         assert_eq!(result.excerpt, metadata.excerpt.unwrap_or_default());
         assert_eq!(
@@ -258,14 +317,12 @@ mod tests {
             Err(_) => return,
         };
         let source = get_source_from_dir(resource.as_str());
-        let mut options = ExtractOptions::default();
-        options.keep_classes = false;
+        let mut options = ExtractOptions {
+            keep_classes: false,
+            ..Default::default()
+        };
         options.classes_to_preserve.insert(String::from("caption"));
-        let result = extract(
-            source.as_str(),
-            "http://fakehost/test/page.html",
-            options,
-        );
+        let result = extract(source.as_str(), "http://fakehost/test/page.html", options);
         let actual = result.content.unwrap().inner_html();
         let expected = get_expected_from_dir(resource.as_str());
         std::fs::write("/tmp/readability-expected.html", expected.as_bytes()).unwrap();
@@ -291,7 +348,9 @@ mod heading_hierarchy {
     </article></body></html>"#;
 
     fn headings(options: ExtractOptions) -> Vec<(String, String)> {
-        let content = extract(PAGE, "http://fakehost/page.html", options).content.unwrap();
+        let content = extract(PAGE, "http://fakehost/page.html", options)
+            .content
+            .unwrap();
         content
             .select("h1, h2, h3, h4, h5, h6")
             .unwrap()
@@ -434,8 +493,16 @@ mod page_details {
 
     #[test]
     fn words_in_neighbouring_inline_elements_stay_apart() {
-        let html = page("", "", "<p><span>General</span> <span>15.3</span> <em>Coding</em> <b>17.9</b></p>");
-        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        let html = page(
+            "",
+            "",
+            "<p><span>General</span> <span>15.3</span> <em>Coding</em> <b>17.9</b></p>",
+        );
+        let product = extract(
+            &html,
+            "http://fakehost/page.html",
+            ExtractOptions::default(),
+        );
         let text = product.content.unwrap().text_contents();
         assert!(text.contains("General 15.3 Coding 17.9"), "{}", text);
     }
@@ -447,11 +514,22 @@ mod page_details {
             \"author\": {\"@type\": \"Person\", \"name\": \"Rui Peres\"},
             \"description\": \"A description that goes on
 to the next line\"}</script>";
-        let html = page(json_ld, "", "<div class=\"author\">By Rui Peres · Sep 2 2019 · Article (30 mins)</div>");
-        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        let html = page(
+            json_ld,
+            "",
+            "<div class=\"author\">By Rui Peres · Sep 2 2019 · Article (30 mins)</div>",
+        );
+        let product = extract(
+            &html,
+            "http://fakehost/page.html",
+            ExtractOptions::default(),
+        );
         assert_eq!(product.by_line, "Rui Peres");
         assert_eq!(product.published_time, "2019-09-02T12:59:44Z");
-        assert_eq!(product.excerpt, "A description that goes on to the next line");
+        assert_eq!(
+            product.excerpt,
+            "A description that goes on to the next line"
+        );
     }
 
     #[test]
@@ -460,15 +538,39 @@ to the next line\"}</script>";
             \"headline\": \"The Article\", \"author\": {\"@id\": \"https://fakehost/#author\"}}</script>
             <script type=\"application/ld+json\">{\"@context\": \"https://schema.org\", \"@type\": \"Person\",
             \"@id\": \"https://fakehost/#author\", \"name\": \"Xu Yang\"}</script>";
-        let html = page(json_ld, "", "<div class=\"byline\"><span class=\"avatar\" aria-hidden=\"true\">X</span><a class=\"author\" rel=\"author\">Xu Yang</a></div>");
-        let product = extract(&html, "http://fakehost/page.html", ExtractOptions::default());
+        let html = page(
+            json_ld,
+            "",
+            "<div class=\"byline\"><span class=\"avatar\" aria-hidden=\"true\">X</span><a class=\"author\" rel=\"author\">Xu Yang</a></div>",
+        );
+        let product = extract(
+            &html,
+            "http://fakehost/page.html",
+            ExtractOptions::default(),
+        );
         assert_eq!(product.by_line, "Xu Yang");
     }
 
     #[test]
     fn the_language_the_page_declares_is_reported() {
         let html = page("", "lang=\"pt-BR\"", "");
-        assert_eq!(extract(&html, "http://fakehost/page.html", ExtractOptions::default()).lang, "pt-BR");
-        assert_eq!(extract(&page("", "", ""), "http://fakehost/page.html", ExtractOptions::default()).lang, "");
+        assert_eq!(
+            extract(
+                &html,
+                "http://fakehost/page.html",
+                ExtractOptions::default()
+            )
+            .lang,
+            "pt-BR"
+        );
+        assert_eq!(
+            extract(
+                &page("", "", ""),
+                "http://fakehost/page.html",
+                ExtractOptions::default()
+            )
+            .lang,
+            ""
+        );
     }
 }
