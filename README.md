@@ -122,11 +122,11 @@ The DOM and score store use reference-counted node identities and remain single-
 From a checkout of this repository, update the version in `Cargo.toml`, `Cargo.lock` and the installation example. Add a matching `## X.Y.Z` section to `CHANGELOG.md` and commit the changes on `main`. The script uses a clean copy of the current commit and ignores uncommitted files.
 
 ```sh
-python3 scripts/release.py --dry-run
-python3 scripts/release.py --publish
+./scripts/release.sh --dry-run
+./scripts/release.sh --publish
 ```
 
-The default dry run checks formatting, Clippy, tests, documentation and Cargo packaging. Publishing also requires `curl`, GitHub CLI authentication (`gh auth login`), Git push access and crates.io credentials (`cargo login` or `CARGO_REGISTRY_TOKEN`).
+The Bash script defaults to a dry run. It checks formatting, Clippy, tests, documentation and Cargo packaging. Publishing also requires `curl`, `jq`, GitHub CLI authentication (`gh auth login`), Git push access and crates.io credentials (`cargo login` or `CARGO_REGISTRY_TOKEN`).
 
 `--publish` pushes **all pending commits on main** and the annotated version tag together to `origin`, publishes the crate, then creates the GitHub release using that version’s changelog entry. If publication stops partway through, rerun on the same commit. The script checks existing tags and verifies the archive checksum before skipping an existing upload. A yanked version cannot be reused.
 
